@@ -20,8 +20,8 @@ android {
     applicationId = "com.aistudio.kamlite.rtyxqp"
     minSdk = 24
     targetSdk = 36
-    val propVersionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 17
-    val propVersionName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.17"
+    val propVersionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 18
+    val propVersionName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.18"
     val propGithubRepo = (project.findProperty("GITHUB_REPO") as? String)?.takeIf { it.isNotBlank() } ?: "Kett45/Y"
     val propEnableStrictMode = (project.findProperty("ENABLE_STRICT_MODE") as? String)?.toBoolean() ?: false
     versionCode = propVersionCode
@@ -115,8 +115,8 @@ tasks.register<Copy>("syncReleaseApk") {
   into(rootProject.layout.projectDirectory.dir("releases"))
   rename { "kAM-Lite.apk" }
 
-  val verCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 17
-  val verName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.17"
+  val verCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 18
+  val verName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.18"
   val repoSlug = (project.findProperty("GITHUB_REPO") as? String)?.takeIf { it.isNotBlank() } ?: "Kett45/Y"
   val releasesDir = rootProject.layout.projectDirectory.dir("releases").asFile
   val readmeFile = rootProject.layout.projectDirectory.file("README.md").asFile
@@ -157,7 +157,7 @@ tasks.register<Copy>("syncReleaseApk") {
         "updatedAt": "$nowIsoUtc",
         "apkDirectUrl": "$singleAutoUrl",
         "deltaSyncUrl": "$deltaUrl",
-        "releaseNotesArabic": "تحديث تطبيق نجم الكارت: إزالة رقم الإصدار من اسم التطبيق وأعلى الشاشة الرئيسية، وترتيب تقارير الرسائل بنفس قائمة الشاشة الرئيسية، وشريط ألوان البلوكات."
+        "releaseNotesArabic": "الإصدار $verName (نجم الكارت v$verName): إعادة هيكلة الإعدادات في صفحات فرعية، دمج إعدادات المجموعة والدعوة عبر Gmail، تحريك البلوكات مع إعادة الترقيم التلقائي، قفل نقل الطلاب، وسجل الأحداث مع التراجع للأمين."
       }
       """.trimIndent() + "\n"
     )
@@ -171,23 +171,21 @@ tasks.register<Copy>("syncReleaseApk") {
         "commitSha": "$shortCommit",
         "apkSha256": "$apkSha256",
         "updatedAt": "$nowIsoUtc",
-        "deltaSummaryArabic": "تمت مزامنة أحدث نسخة من تطبيق نجم الكارت ($shortCommit)",
+        "deltaSummaryArabic": "تمت مزامنة أحدث نسخة من تطبيق نجم الكارت v$verName ($shortCommit)",
         "latestApkDirectUrl": "$singleAutoUrl",
         "changedModules": [
+          "settings_restructure_and_subscreens",
+          "merged_group_settings_and_gmail_invite",
+          "servant_block_reorder_and_global_renumbering",
+          "lock_student_transfer_policy",
+          "admin_audit_log_and_one_tap_undo",
           "smart_swipe_star_selector_and_spotlight",
           "smart_swipe_expanded_student_photo",
           "single_consolidated_attendance_chat_report_with_footer",
           "home_double_tap_and_pull_to_refresh_cloud_sync",
           "student_attendance_indicator_lamp",
           "reports_multi_filters_and_period_summary",
-          "custom_elder_card_settings_and_analytics",
-          "differentiated_attendance_v3_chat_reports",
-          "student_edit_name_and_block_picker",
-          "smooth_arabic_search_ime_debounce",
-          "screen_lock_lifecycle_freeze_fix",
-          "live_merged_visitation_v1_report",
-          "explicit_report_type_headers_and_cross_servant_diff",
-          "block_grouped_report_counts_and_grand_totals"
+          "custom_elder_card_settings_and_analytics"
         ],
         "dynamicConfig": {
           "maxStudentsPerGroup": 150,
