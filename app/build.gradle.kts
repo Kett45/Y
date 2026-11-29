@@ -104,22 +104,20 @@ tasks.withType<Test> {
 }
 
 val hasReleaseKeystore = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks").exists()
-tasks.register<Copy>("syncReleaseApk") {
+tasks.register("syncReleaseApk") {
   dependsOn(if (hasReleaseKeystore) "assembleRelease" else "assembleDebug")
-  from(
-    layout.buildDirectory.file(
-      if (hasReleaseKeystore) "outputs/apk/release/app-release.apk"
-      else "outputs/apk/debug/app-debug.apk"
-    )
-  )
-  into(rootProject.layout.projectDirectory.dir("releases"))
-  rename { "kAM-Lite.apk" }
+  outputs.upToDateWhen { false }
 
   val verCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 18
   val verName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.18"
   val repoSlug = (project.findProperty("GITHUB_REPO") as? String)?.takeIf { it.isNotBlank() } ?: "Kett45/Y"
   val releasesDir = rootProject.layout.projectDirectory.dir("releases").asFile
   val readmeFile = rootProject.layout.projectDirectory.file("README.md").asFile
+  val builtApkProvider = layout.buildDirectory.file(
+    if (hasReleaseKeystore) "outputs/apk/release/app-release.apk"
+    else "outputs/apk/debug/app-debug.apk"
+  )
+  val fallbackBuiltApk = rootProject.layout.projectDirectory.file(".build-outputs/app-debug.apk").asFile
 
   doLast {
     val minDeltaBase = (verCode - 3).coerceAtLeast(1)
@@ -129,9 +127,21 @@ tasks.register<Copy>("syncReleaseApk") {
     releasesDir.mkdirs()
     val apkFile = File(releasesDir, "kAM-Lite.apk")
     val perfApkFile = File(releasesDir, "kAM-Lite-perf.apk")
-    if (apkFile.exists()) {
-      runCatching { apkFile.copyTo(perfApkFile, overwrite = true) }
+
+    // Always delete stale APKs (e.g., the old 10.36 MB v1.17 binary) before writing the fresh build
+    if (perfApkFile.exists()) {
+      runCatching { perfApkFile.delete() }
     }
+    if (apkFile.exists()) {
+      runCatching { apkFile.delete() }
+    }
+
+    val sourceApk = builtApkProvider.get().asFile.takeIf { it.exists() && it.length() > 100_000L }
+      ?: fallbackBuiltApk.takeIf { it.exists() && it.length() > 100_000L }
+      ?: error("Built APK not found for syncReleaseApk")
+
+    sourceApk.copyTo(apkFile, overwrite = true)
+
     val apkSha256 = if (apkFile.exists()) {
       val digest = MessageDigest.getInstance("SHA-256")
       apkFile.inputStream().use { input ->
@@ -207,6 +217,10 @@ tasks.register<Copy>("syncReleaseApk") {
       readmeFile.writeText(readme)
     }
   }
+}
+
+tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" || it.name == "assembleOptimized" }.configureEach {
+  finalizedBy("syncReleaseApk")
 }
 
 // Configure the Secrets Gradle Plugin to use .env and .env.example files
