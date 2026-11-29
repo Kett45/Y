@@ -105,18 +105,17 @@ tasks.withType<Test> {
 
 val hasReleaseKeystore = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks").exists()
 tasks.register("syncReleaseApk") {
-  dependsOn(if (hasReleaseKeystore) "assembleRelease" else "assembleDebug")
+  dependsOn(if (hasReleaseKeystore) "assembleRelease" else "assembleOptimized")
   outputs.upToDateWhen { false }
 
+  val useReleaseKeystore = hasReleaseKeystore
   val verCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 18
   val verName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.18"
   val repoSlug = (project.findProperty("GITHUB_REPO") as? String)?.takeIf { it.isNotBlank() } ?: "Kett45/Y"
   val releasesDir = rootProject.layout.projectDirectory.dir("releases").asFile
-  val readmeFile = rootProject.layout.projectDirectory.file("README.md").asFile
-  val builtApkProvider = layout.buildDirectory.file(
-    if (hasReleaseKeystore) "outputs/apk/release/app-release.apk"
-    else "outputs/apk/debug/app-debug.apk"
-  )
+  val releaseApkProvider = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
+  val optimizedApkProvider = layout.buildDirectory.file("outputs/apk/optimized/app-optimized.apk")
+  val debugApkProvider = layout.buildDirectory.file("outputs/apk/debug/app-debug.apk")
   val fallbackBuiltApk = rootProject.layout.projectDirectory.file(".build-outputs/app-debug.apk").asFile
 
   doLast {
@@ -128,7 +127,6 @@ tasks.register("syncReleaseApk") {
     val apkFile = File(releasesDir, "kAM-Lite.apk")
     val perfApkFile = File(releasesDir, "kAM-Lite-perf.apk")
 
-    // Always delete stale APKs (e.g., the old 10.36 MB v1.17 binary) before writing the fresh build
     if (perfApkFile.exists()) {
       runCatching { perfApkFile.delete() }
     }
@@ -136,7 +134,9 @@ tasks.register("syncReleaseApk") {
       runCatching { apkFile.delete() }
     }
 
-    val sourceApk = builtApkProvider.get().asFile.takeIf { it.exists() && it.length() > 100_000L }
+    val sourceApk = (if (useReleaseKeystore) releaseApkProvider.get().asFile else null)?.takeIf { it.exists() && it.length() > 100_000L }
+      ?: optimizedApkProvider.get().asFile.takeIf { it.exists() && it.length() > 100_000L }
+      ?: debugApkProvider.get().asFile.takeIf { it.exists() && it.length() > 100_000L }
       ?: fallbackBuiltApk.takeIf { it.exists() && it.length() > 100_000L }
       ?: error("Built APK not found for syncReleaseApk")
 
@@ -210,16 +210,10 @@ tasks.register("syncReleaseApk") {
       }
       """.trimIndent() + "\n"
     )
-
-    if (readmeFile.exists()) {
-      var readme = readmeFile.readText()
-      readme = readme.replace(Regex("""https://github\.com/[^ )\]]+/raw/[^ )\]]+/releases/kAM-Lite\.apk(\?v=[^ )\]]+)?"""), singleAutoUrl)
-      readmeFile.writeText(readme)
-    }
   }
 }
 
-tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" || it.name == "assembleOptimized" }.configureEach {
+tasks.matching { it.name == "assembleRelease" || it.name == "assembleOptimized" }.configureEach {
   finalizedBy("syncReleaseApk")
 }
 

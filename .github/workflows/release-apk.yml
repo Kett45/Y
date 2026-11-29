@@ -37,14 +37,22 @@ jobs:
           else
             CHANGED_SINCE_APK="$CHANGED_IN_HEAD"
           fi
-          GRADLE_VER_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "15")
+          GRADLE_VER_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "18")
           MANIFEST_VER_CODE=$(grep -oP '"versionCode"\s*:\s*\K[0-9]+' releases/version.json 2>/dev/null || echo "0")
+          MANIFEST_SHA256=$(grep -oP '"apkSha256"\s*:\s*"\K[^"]+' releases/version.json 2>/dev/null || echo "")
+          ACTUAL_APK_SHA256=""
+          if [ -f "releases/kAM-Lite.apk" ]; then
+            ACTUAL_APK_SHA256=$(sha256sum releases/kAM-Lite.apk | awk '{print $1}')
+          fi
           echo "Changed in HEAD:"
           echo "$CHANGED_IN_HEAD"
           echo "Changed since last APK commit ($LAST_APK_COMMIT):"
           echo "$CHANGED_SINCE_APK"
           echo "Gradle versionCode=$GRADLE_VER_CODE vs Manifest versionCode=$MANIFEST_VER_CODE"
+          echo "Manifest SHA-256=$MANIFEST_SHA256 vs Actual APK SHA-256=$ACTUAL_APK_SHA256"
           if [ ! -f "releases/kAM-Lite.apk" ]; then
+            echo "NEEDS_BUILD=true" >> "$GITHUB_OUTPUT"
+          elif [ -n "$MANIFEST_SHA256" ] && [ "$MANIFEST_SHA256" != "$ACTUAL_APK_SHA256" ]; then
             echo "NEEDS_BUILD=true" >> "$GITHUB_OUTPUT"
           elif echo "$CHANGED_IN_HEAD" | grep -q "^releases/kAM-Lite\.apk$" && [ "$GRADLE_VER_CODE" = "$MANIFEST_VER_CODE" ]; then
             echo "NEEDS_BUILD=false" >> "$GITHUB_OUTPUT"
@@ -53,17 +61,27 @@ jobs:
           elif echo "$CHANGED_SINCE_APK" | grep -qE "^(app/|build\.gradle\.kts|settings\.gradle\.kts|gradle/)"; then
             echo "NEEDS_BUILD=true" >> "$GITHUB_OUTPUT"
           else
-            echo "NEEDS_BUILD=false" >> "$GITHUB_OUTPUT"
+            echo "NEEDS_BUILD=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21 (Required by AGP 9.1.1 & Gradle 9.3.1)
         if: steps.detect.outputs.NEEDS_BUILD == 'true'
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
-      - name: Setup Gradle
+      - name: Install Android SDK Platform 36.1 & Build Tools
+        if: steps.detect.outputs.NEEDS_BUILD == 'true'
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager 2>/dev/null | head -n 1 || which sdkmanager)
+          echo "Using sdkmanager at: $SDKMANAGER (SDK_ROOT=$SDK_ROOT)"
+          yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses > /dev/null || true
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "platforms;android-36.1" "build-tools;36.0.0" || \
+          "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "platforms;android-36.1" || true
+
+      - name: Setup Gradle 9.3.1
         if: steps.detect.outputs.NEEDS_BUILD == 'true'
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -75,7 +93,7 @@ jobs:
           if [ ! -f "debug.keystore" ] && [ -f "debug.keystore.base64" ]; then
             base64 -d debug.keystore.base64 > debug.keystore
           fi
-          gradle :app:syncReleaseApk --no-daemon --stacktrace
+          gradle :app:syncReleaseApk --no-daemon --no-configuration-cache --stacktrace
 
       - name: Compute APK Fingerprint & Update Release Manifests
         env:
@@ -84,8 +102,8 @@ jobs:
           FORCE_FULL: ${{ github.event.inputs.requires_full_install || 'true' }}
         run: |
           mkdir -p releases
-          VERSION_NAME=$(grep -oP 'propVersionName\s*=.*"\K[^"]+' app/build.gradle.kts || echo "1.15")
-          VERSION_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "15")
+          VERSION_NAME=$(grep -oP 'propVersionName\s*=.*"\K[^"]+' app/build.gradle.kts || echo "1.18")
+          VERSION_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "18")
           MIN_DELTA_BASE=$((VERSION_CODE - 3))
           if [ "$MIN_DELTA_BASE" -lt 1 ]; then
             MIN_DELTA_BASE=1
@@ -95,7 +113,10 @@ jobs:
           if [ -f "releases/kAM-Lite.apk" ]; then
             APK_SHA256=$(sha256sum releases/kAM-Lite.apk | awk '{print $1}')
           fi
-          SHORT_SHA="${COMMIT_SHA:0:12}"
+          SHORT_SHA="${APK_SHA256:0:12}"
+          if [ -z "$SHORT_SHA" ]; then
+            SHORT_SHA="${COMMIT_SHA:0:12}"
+          fi
           NOW_ISO=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           BRANCH_NAME="${GITHUB_REF_NAME:-main}"
           SINGLE_AUTO_URL="https://github.com/${REPO_SLUG}/raw/${BRANCH_NAME}/releases/kAM-Lite.apk"
@@ -160,9 +181,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add releases/kAM-Lite.apk releases/version.json releases/delta-sync.json
+          git add -f releases/kAM-Lite.apk releases/version.json releases/delta-sync.json
           git diff --staged --quiet || git commit -m "chore(release): publish APK v${VERSION_NAME} (${APK_SHA256:0:12}) [skip ci]"
-          git push || true
+          git push origin HEAD:${GITHUB_REF_NAME:-main} || git pull --rebase origin ${GITHUB_REF_NAME:-main} && git push origin HEAD:${GITHUB_REF_NAME:-main}
 
       - name: Publish or Update Latest GitHub Release
         uses: softprops/action-gh-release@v2

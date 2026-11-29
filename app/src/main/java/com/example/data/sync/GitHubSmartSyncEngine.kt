@@ -215,8 +215,8 @@ object GitHubSmartSyncEngine {
         "https://github.com/$repoSlug/raw/main/releases/kAM-Lite.apk"
 
     /**
-     * Normalizes any APK link to the single permanent auto-updating GitHub URL
-     * (`https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk`) without extra query suffixes.
+     * Normalizes any APK link to a valid auto-updating GitHub URL for [FIXED_GITHUB_REPO]
+     * while preserving valid fallback endpoints (`raw.githubusercontent.com` or `releases/latest/download`).
      */
     internal fun sanitizeAndRefreshApkUrl(
         url: String?,
@@ -232,7 +232,11 @@ object GitHubSmartSyncEngine {
         }
         val baseWithoutQuery = trimmed.substringBefore("?")
         return if (baseWithoutQuery.endsWith(".apk", ignoreCase = true)) {
-            defaultDirectApkUrl(FIXED_GITHUB_REPO)
+            if (baseWithoutQuery.contains(FIXED_GITHUB_REPO, ignoreCase = true)) {
+                baseWithoutQuery
+            } else {
+                defaultDirectApkUrl(FIXED_GITHUB_REPO)
+            }
         } else {
             trimmed
         }
