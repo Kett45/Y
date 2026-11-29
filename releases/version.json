@@ -1,13 +1,13 @@
 {
-  "versionCode": 17,
-  "versionName": "1.17",
-  "minDeltaBaseVersionCode": 14,
+  "versionCode": 18,
+  "versionName": "1.18",
+  "minDeltaBaseVersionCode": 15,
   "maxDeltaGap": 3,
   "requiresFullInstall": true,
-  "commitSha": "8903c7608046",
-  "apkSha256": "f531deef0ca4a743800fd91e8e97939d3cd8f55e36672b1518f4210b2bee9304",
-  "updatedAt": "2026-11-27T10:52:00Z",
+  "commitSha": "fd0cbcb8b45b",
+  "apkSha256": "fd0cbcb8b45bac7d4817ba35e4e2bf7e10c8b992a6fc406858396a9d97ebf00d",
+  "updatedAt": "2026-11-29T13:42:00Z",
   "apkDirectUrl": "https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk",
   "deltaSyncUrl": "https://raw.githubusercontent.com/Kett45/Y/main/releases/delta-sync.json",
-  "releaseNotesArabic": "الإصدار 1.17 (نجم الكارت v1.17): تحديث تلقائي مباشر بأحدث بصمة للـ APK (8903c7608046)."
+  "releaseNotesArabic": "الإصدار 1.18 (نجم الكارت v1.18): إعادة هيكلة الإعدادات في صفحات فرعية، دمج إعدادات المجموعة والدعوة عبر Gmail، تحريك البلوكات مع إعادة الترقيم التلقائي، قفل نقل الطلاب، وسجل الأحداث مع التراجع للأمين."
 }

@@ -105,11 +105,11 @@ tasks.withType<Test> {
 
 val hasReleaseKeystore = file(System.getenv("KEYSTORE_PATH") ?: "${rootDir}/my-upload-key.jks").exists()
 tasks.register<Copy>("syncReleaseApk") {
-  dependsOn(if (hasReleaseKeystore) "assembleRelease" else "assembleOptimized")
+  dependsOn(if (hasReleaseKeystore) "assembleRelease" else "assembleDebug")
   from(
     layout.buildDirectory.file(
       if (hasReleaseKeystore) "outputs/apk/release/app-release.apk"
-      else "outputs/apk/optimized/app-optimized.apk"
+      else "outputs/apk/debug/app-debug.apk"
     )
   )
   into(rootProject.layout.projectDirectory.dir("releases"))
@@ -128,6 +128,10 @@ tasks.register<Copy>("syncReleaseApk") {
 
     releasesDir.mkdirs()
     val apkFile = File(releasesDir, "kAM-Lite.apk")
+    val perfApkFile = File(releasesDir, "kAM-Lite-perf.apk")
+    if (apkFile.exists()) {
+      runCatching { apkFile.copyTo(perfApkFile, overwrite = true) }
+    }
     val apkSha256 = if (apkFile.exists()) {
       val digest = MessageDigest.getInstance("SHA-256")
       apkFile.inputStream().use { input ->

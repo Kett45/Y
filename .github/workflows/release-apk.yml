@@ -117,7 +117,7 @@ jobs:
             "updatedAt": "${NOW_ISO}",
             "apkDirectUrl": "${SINGLE_AUTO_URL}",
             "deltaSyncUrl": "${DELTA_JSON_URL}",
-            "releaseNotesArabic": "الإصدار ${VERSION_NAME} (نجم الكارت v${VERSION_NAME}): تحديث تلقائي مباشر بأحدث بصمة للـ APK (${SHORT_SHA})."
+            "releaseNotesArabic": "الإصدار ${VERSION_NAME} (نجم الكارت v${VERSION_NAME}): إعادة هيكلة الإعدادات في صفحات فرعية، دمج إعدادات المجموعة والدعوة عبر Gmail، تحريك البلوكات مع إعادة الترقيم التلقائي، قفل نقل الطلاب، وسجل الأحداث مع التراجع للأمين (${SHORT_SHA})."
           }
           EOF
 
@@ -132,11 +132,18 @@ jobs:
             "deltaSummaryArabic": "تمت مزامنة أحدث نسخة من نجم الكارت v${VERSION_NAME} (${SHORT_SHA})",
             "latestApkDirectUrl": "${SINGLE_AUTO_URL}",
             "changedModules": [
+              "settings_restructure_and_subscreens",
+              "merged_group_settings_and_gmail_invite",
+              "servant_block_reorder_and_global_renumbering",
+              "lock_student_transfer_policy",
+              "admin_audit_log_and_one_tap_undo",
+              "smart_swipe_star_selector_and_spotlight",
+              "smart_swipe_expanded_student_photo",
+              "single_consolidated_attendance_chat_report_with_footer",
               "home_double_tap_and_pull_to_refresh_cloud_sync",
               "student_attendance_indicator_lamp",
               "reports_multi_filters_and_period_summary",
-              "custom_elder_card_settings_and_analytics",
-              "differentiated_attendance_v3_chat_reports"
+              "custom_elder_card_settings_and_analytics"
             ],
             "dynamicConfig": {
               "maxStudentsPerGroup": 150,
