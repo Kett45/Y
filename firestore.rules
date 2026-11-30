@@ -229,6 +229,7 @@ service cloud.firestore {
           'sortOrder', 'position', 'avatarInitials', 'avatarBase64',
           'hasAvatar', 'avatarHash', 'createdByUid',
           'memberUids', 'lastMemorizedText', 'lastMemorizedBy', 'lastMemorizedAtMillis',
+          'phoneNumber', 'whatsappNumber', 'personalNote', 'wearingTunic',
           'createdAt', 'updatedAt'
         ]) &&
         data.groupId == groupId &&
@@ -246,6 +247,10 @@ service cloud.firestore {
         (!('lastMemorizedText' in data) || isOptionalString(data.lastMemorizedText, 500)) &&
         (!('lastMemorizedBy' in data) || isOptionalString(data.lastMemorizedBy, 80)) &&
         (!('lastMemorizedAtMillis' in data) || (data.lastMemorizedAtMillis is int && data.lastMemorizedAtMillis >= 0)) &&
+        (!('phoneNumber' in data) || isOptionalString(data.phoneNumber, 32)) &&
+        (!('whatsappNumber' in data) || isOptionalString(data.whatsappNumber, 32)) &&
+        (!('personalNote' in data) || isOptionalString(data.personalNote, 500)) &&
+        (!('wearingTunic' in data) || data.wearingTunic is bool) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }

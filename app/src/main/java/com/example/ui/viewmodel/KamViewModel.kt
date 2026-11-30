@@ -368,7 +368,7 @@ data class KamScreenState(
         } else {
             val targetWeek = activeAttendanceWeekKey
             allAttendanceRecords
-                .filter { it.weekKey == targetWeek }
+                .filter { !AttendanceRecord.isCardSwipeWeekKey(it.weekKey) && it.weekKey == targetWeek }
                 .associateBy { it.studentId }
         }
     }
@@ -386,6 +386,7 @@ data class KamScreenState(
             targetMonths
         }
         return allAttendanceRecords.filter { rec ->
+            if (AttendanceRecord.isCardSwipeWeekKey(rec.weekKey)) return@filter false
             val wk = rec.weekKey.trim()
             val mk = wk.substringBefore("-W", "")
             (wk.isNotBlank() && wk in targetWeeks) || (mk.isNotBlank() && mk in effectiveMonths)
@@ -2495,7 +2496,16 @@ class KamViewModel(
         }
     }
 
-    fun updateStudentDetails(student: Student, newName: String, newNumber: Int, newBlockId: String) {
+    fun updateStudentDetails(
+        student: Student,
+        newName: String,
+        newNumber: Int,
+        newBlockId: String,
+        newPhoneNumber: String = student.phoneNumber,
+        newWhatsappNumber: String = student.whatsappNumber,
+        newPersonalNote: String = student.personalNote,
+        newWearingTunic: Boolean = student.wearingTunic
+    ) {
         val state = uiState.value
         val group = state.group ?: return
         val cleanName = newName.trim().take(100)
@@ -2505,6 +2515,9 @@ class KamViewModel(
         }
         val safeNumber = newNumber.coerceIn(1, 2000)
         val safeBlockId = newBlockId.trim().take(80)
+        val safePhone = newPhoneNumber.trim().take(32)
+        val safeWhatsapp = newWhatsappNumber.trim().take(32)
+        val safePersonalNote = newPersonalNote.trim().take(500)
         val movedToNewBlock = safeBlockId != student.blockId
         val changedStudentNumber = safeNumber.toLong() != student.studentNumber
         if ((movedToNewBlock || changedStudentNumber) && group.lockStudentTransfer && !group.isUserAdmin(currentUserId)) {
@@ -2516,6 +2529,10 @@ class KamViewModel(
         val oldBlockId = student.blockId
         val oldSortOrder = student.sortOrder
         val oldPosition = student.effectivePosition
+        val oldPhone = student.phoneNumber
+        val oldWhatsapp = student.whatsappNumber
+        val oldPersonalNote = student.personalNote
+        val oldWearingTunic = student.wearingTunic
         val newPosition = if (movedToNewBlock) {
             val targetMax = state.students
                 .filter { it.blockId == safeBlockId && it.id != student.id }
@@ -2531,7 +2548,11 @@ class KamViewModel(
             blockId = safeBlockId,
             sortOrder = safeSortOrder,
             position = newPosition,
-            avatarInitials = ArabicInitialsHelper.extractInitials(cleanName).take(10)
+            avatarInitials = ArabicInitialsHelper.extractInitials(cleanName).take(10),
+            phoneNumber = safePhone,
+            whatsappNumber = safeWhatsapp,
+            personalNote = safePersonalNote,
+            wearingTunic = newWearingTunic
         )
         _optimisticStudentOverrides.update { it + (student.id to updatedStudent) }
 
@@ -2551,6 +2572,10 @@ class KamViewModel(
                 newSortOrder = safeSortOrder,
                 newPosition = newPosition,
                 memberUids = group.memberUids,
+                newPhoneNumber = safePhone,
+                newWhatsappNumber = safeWhatsapp,
+                newPersonalNote = safePersonalNote,
+                newWearingTunic = newWearingTunic,
                 waitForServerAck = state.isOnline
             ).onSuccess {
                 _optimisticStudentOverrides.update { it - student.id }
@@ -2575,6 +2600,10 @@ class KamViewModel(
                         put("blockId", oldBlockId)
                         put("sortOrder", oldSortOrder)
                         put("position", oldPosition)
+                        put("phoneNumber", oldPhone)
+                        put("whatsappNumber", oldWhatsapp)
+                        put("personalNote", oldPersonalNote)
+                        put("wearingTunic", oldWearingTunic)
                     }.toString(),
                     newStateJson = JSONObject().apply {
                         put("studentId", student.id)
@@ -2583,6 +2612,10 @@ class KamViewModel(
                         put("blockId", safeBlockId)
                         put("sortOrder", safeSortOrder)
                         put("position", newPosition)
+                        put("phoneNumber", safePhone)
+                        put("whatsappNumber", safeWhatsapp)
+                        put("personalNote", safePersonalNote)
+                        put("wearingTunic", newWearingTunic)
                     }.toString()
                 )
             }.onFailure { err ->
@@ -3246,6 +3279,10 @@ class KamViewModel(
                     val oldBlockId = prev?.optString("blockId", "").orEmpty()
                     val oldSortOrder = prev?.optLong("sortOrder", 0L) ?: 0L
                     val oldPosition = prev?.optDouble("position", 1000.0) ?: 1000.0
+                    val oldPhone = prev?.optString("phoneNumber", "")
+                    val oldWhatsapp = prev?.optString("whatsappNumber", "")
+                    val oldPersonalNote = prev?.optString("personalNote", "")
+                    val oldWearingTunic = if (prev?.has("wearingTunic") == true) prev.optBoolean("wearingTunic", false) else null
                     if (stuId.isNotBlank() && oldName.isNotBlank()) {
                         repository.updateStudent(
                             groupId = group.inviteCode,
@@ -3256,6 +3293,10 @@ class KamViewModel(
                             newSortOrder = oldSortOrder,
                             newPosition = oldPosition,
                             memberUids = group.memberUids,
+                            newPhoneNumber = oldPhone,
+                            newWhatsappNumber = oldWhatsapp,
+                            newPersonalNote = oldPersonalNote,
+                            newWearingTunic = oldWearingTunic,
                             waitForServerAck = false
                         )
                     }

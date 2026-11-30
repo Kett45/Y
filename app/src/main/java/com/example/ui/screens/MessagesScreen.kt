@@ -3474,8 +3474,9 @@ private fun VisitationReportCard(
                         Spacer(modifier = Modifier.height(2.dp))
                         for (entry in report.visitedEntries) {
                             val numPrefix = if (entry.studentNumber > 0L) "#${entry.studentNumber} — " else "• "
+                            val tunicSuffix = if (entry.student.wearingTunic) " 🥼 تونية" else ""
                             Text(
-                                text = "$numPrefix${entry.studentName}",
+                                text = "$numPrefix${entry.studentName}$tunicSuffix",
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontSize = 11.sp,
                                     lineHeight = 15.sp
@@ -3551,18 +3552,39 @@ private fun VisitationReportCard(
                                             modifier = Modifier.weight(1f, fill = false)
                                         )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Surface(
-                                            color = badgeColor.copy(alpha = 0.16f),
-                                            shape = RoundedCornerShape(5.dp)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
-                                            Text(
-                                                text = badgeLabel,
-                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = badgeColor,
-                                                maxLines = 1,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                            )
+                                            if (entry.student.wearingTunic) {
+                                                Surface(
+                                                    color = Color.White,
+                                                    shape = RoundedCornerShape(5.dp),
+                                                    border = BorderStroke(1.dp, Color(0xFF0284C7))
+                                                ) {
+                                                    Text(
+                                                        text = "🥼 تونية",
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = Color(0xFF0369A1),
+                                                        maxLines = 1,
+                                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                    )
+                                                }
+                                            }
+                                            Surface(
+                                                color = badgeColor.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(5.dp)
+                                            ) {
+                                                Text(
+                                                    text = badgeLabel,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = badgeColor,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     if (entry.note.isNotBlank()) {
@@ -3723,6 +3745,22 @@ private fun SystemMessageCenteredPill(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
+                            }
+                            if (matchedStudent.wearingTunic) {
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF0284C7))
+                                ) {
+                                    Text(
+                                        text = "🥼 تونية",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF0369A1),
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -3987,14 +4025,38 @@ private fun SystemMessageCenteredPill(
                                     } else {
                                         entry.studentName
                                     }
-                                    Text(
-                                        text = titleText,
-                                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = titleText,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp),
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (entry.student.wearingTunic) {
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Surface(
+                                                color = Color.White,
+                                                shape = RoundedCornerShape(5.dp),
+                                                border = BorderStroke(1.dp, Color(0xFF0284C7))
+                                            ) {
+                                                Text(
+                                                    text = "🥼 تونية",
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = Color(0xFF0369A1),
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                     Text(
                                         text = "${parsedReport.diffAgainstServantName}: ${entry.firstStatusLabel}  ←  ${parsedReport.servantName}: ${entry.secondStatusLabel}",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
@@ -4210,6 +4272,22 @@ private fun SystemMessageCenteredPill(
                                         overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f)
                                     )
+                                    if (entry.student.wearingTunic) {
+                                        Surface(
+                                            color = Color.White,
+                                            shape = RoundedCornerShape(5.dp),
+                                            border = BorderStroke(1.dp, Color(0xFF0284C7))
+                                        ) {
+                                            Text(
+                                                text = "🥼 تونية",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = Color(0xFF0369A1),
+                                                maxLines = 1,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
                                     Text(
                                         text = "✓",
                                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
@@ -4279,18 +4357,39 @@ private fun SystemMessageCenteredPill(
                                                     modifier = Modifier.weight(1f)
                                                 )
                                                 Spacer(modifier = Modifier.width(6.dp))
-                                                Surface(
-                                                    color = badgeColor.copy(alpha = 0.16f),
-                                                    shape = RoundedCornerShape(6.dp)
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                                                 ) {
-                                                    Text(
-                                                        text = badgeLabel,
-                                                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        color = badgeColor,
-                                                        maxLines = 1,
-                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                                                    )
+                                                    if (entry.student.wearingTunic) {
+                                                        Surface(
+                                                            color = Color.White,
+                                                            shape = RoundedCornerShape(6.dp),
+                                                            border = BorderStroke(1.dp, Color(0xFF0284C7))
+                                                        ) {
+                                                            Text(
+                                                                text = "🥼 تونية",
+                                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                                                                fontWeight = FontWeight.ExtraBold,
+                                                                color = Color(0xFF0369A1),
+                                                                maxLines = 1,
+                                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Surface(
+                                                        color = badgeColor.copy(alpha = 0.16f),
+                                                        shape = RoundedCornerShape(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = badgeLabel,
+                                                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = badgeColor,
+                                                            maxLines = 1,
+                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
 

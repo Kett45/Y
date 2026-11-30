@@ -90,6 +90,7 @@ fun SearchResultsWithBlockOwnerSection(
     blocks: List<ServantBlock>,
     enabledCards: List<CardType>,
     state: KamScreenState,
+    canTransferBlock: Boolean = state.group?.lockStudentTransfer != true,
     onClearSearch: () -> Unit,
     onAwardCard: (Student, CardType) -> Unit,
     onOpenMoveDialog: (Student) -> Unit,
@@ -311,16 +312,20 @@ fun SearchResultsWithBlockOwnerSection(
                                     }
 
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = { onOpenMoveDialog(student) },
-                                            modifier = Modifier.size(34.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.AutoMirrored.Filled.CompareArrows,
-                                                contentDescription = "نقل لبلوك آخر",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                        if (canTransferBlock) {
+                                            IconButton(
+                                                onClick = { onOpenMoveDialog(student) },
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .testTag("search_move_student_button_${student.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Filled.CompareArrows,
+                                                    contentDescription = "نقل لبلوك آخر",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                         IconButton(
                                             onClick = { onOpenDetailsDialog(student) },

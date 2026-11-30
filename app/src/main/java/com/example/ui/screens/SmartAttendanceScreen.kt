@@ -64,6 +64,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -171,7 +172,9 @@ private data class AttendanceActionHistoryEntry(
     val appliedStatus: AttendanceStatus,
     val appliedNote: String,
     val didAwardCardOnHome: Boolean = false,
-    val removedCardEventFromHome: CardEvent? = null
+    val removedCardEventFromHome: CardEvent? = null,
+    val isSkipAction: Boolean = false,
+    val previousSkippedOrder: List<String> = emptyList()
 )
 
 private enum class ReportEventKind {
@@ -486,8 +489,15 @@ fun SmartAttendanceScreen(
         CardType.entries.filter { it != CardType.CUSTOM_ELDER || customCardConfig.enabled }
     }
 
-    // Selected mode starts UNSELECTED ("") until the servant explicitly picks from the Star button
-    var selectedModeKey by rememberSaveable(groupId, activeWeekKey) { mutableStateOf(MODE_KEY_UNSELECTED) }
+    // Restore last selected mode for this group & week so exiting and re-entering continues seamlessly
+    var selectedModeKey by rememberSaveable(groupId, activeWeekKey) {
+        val cachedMode = LocalClassroomCache.getSmartSwipeSelectedMode(groupId, activeWeekKey)
+            ?.takeIf { savedKey ->
+                savedKey == MODE_KEY_NORMAL_ATTENDANCE ||
+                    CardType.fromId(savedKey)?.let { c -> c != CardType.CUSTOM_ELDER || customCardConfig.enabled } == true
+            }
+        mutableStateOf(cachedMode ?: MODE_KEY_UNSELECTED)
+    }
     val sessionMode: SwipeSessionMode = remember(selectedModeKey, customCardConfig.enabled) {
         when (selectedModeKey) {
             MODE_KEY_UNSELECTED -> SwipeSessionMode.Unselected
@@ -579,11 +589,16 @@ fun SmartAttendanceScreen(
         state.blocks.associateBy { it.id }
     }
 
-    // 2. Attendance records map keyed by studentId (hydrated from local cache + live Firestore listener + optimistic writes)
+    // 2. Attendance records map keyed by studentId (hydrated synchronously from local cache + ViewModel state + live Firestore listener)
     val recordsByStudentId = remember(groupId, activeWeekKey) {
         val map = mutableStateMapOf<String, AttendanceRecord>()
         LocalClassroomCache.getMemoryWeeklyAttendance(groupId, activeWeekKey).forEach { rec ->
             if (rec.studentId.isNotBlank()) map[rec.studentId] = rec
+        }
+        state.allAttendanceRecords.forEach { rec ->
+            if (rec.weekKey == activeWeekKey && rec.studentId.isNotBlank()) {
+                map[rec.studentId] = rec
+            }
         }
         map
     }
@@ -591,9 +606,59 @@ fun SmartAttendanceScreen(
         mutableStateMapOf<String, AttendanceRecord?>()
     }
 
-    // Per-card swipe session records keyed by "${cardType.id}_${studentId}"
+    // Per-card swipe session records keyed by "${cardType.id}_${studentId}" (persisted locally + in Firestore for ALL card types)
     val cardSessionRecordsByKey = remember(groupId, activeWeekKey) {
-        mutableStateMapOf<String, AttendanceRecord>()
+        val map = mutableStateMapOf<String, AttendanceRecord>()
+        for (card in CardType.entries) {
+            val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, card)
+            LocalClassroomCache.getMemoryWeeklyAttendance(groupId, cardWeekKey).forEach { rec ->
+                if (rec.studentId.isNotBlank()) {
+                    map["${card.id}_${rec.studentId}"] = rec
+                }
+            }
+        }
+        val cardByWeekKey = CardType.entries.associateBy { AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, it) }
+        state.allAttendanceRecords.forEach { rec ->
+            val matchedCard = cardByWeekKey[rec.weekKey]
+            if (matchedCard != null && rec.studentId.isNotBlank()) {
+                map["${matchedCard.id}_${rec.studentId}"] = rec
+            }
+        }
+        map
+    }
+    val cardOptimisticOverrides = remember(groupId, activeWeekKey) {
+        mutableStateMapOf<String, AttendanceRecord?>()
+    }
+
+    fun persistCardModeRecordsToLocalCache(card: CardType) {
+        val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, card)
+        val prefix = "${card.id}_"
+        val recordsForCard = cardSessionRecordsByKey.entries
+            .filter { it.key.startsWith(prefix) }
+            .map { it.value }
+        LocalClassroomCache.saveWeeklyAttendance(groupId, cardWeekKey, recordsForCard)
+    }
+
+    // Keep Normal Attendance & All Card Modes synced with state.allAttendanceRecords from ViewModel
+    LaunchedEffect(groupId, activeWeekKey, state.allAttendanceRecords) {
+        if (groupId.isBlank() || activeWeekKey.isBlank()) return@LaunchedEffect
+        val cardByWeekKey = CardType.entries.associateBy { AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, it) }
+        for (rec in state.allAttendanceRecords) {
+            if (rec.studentId.isBlank()) continue
+            if (rec.weekKey == activeWeekKey) {
+                if (!optimisticOverrides.containsKey(rec.studentId)) {
+                    recordsByStudentId[rec.studentId] = rec
+                }
+            } else {
+                val matchedCard = cardByWeekKey[rec.weekKey]
+                if (matchedCard != null) {
+                    val sessionKey = "${matchedCard.id}_${rec.studentId}"
+                    if (!cardOptimisticOverrides.containsKey(sessionKey)) {
+                        cardSessionRecordsByKey[sessionKey] = rec
+                    }
+                }
+            }
+        }
     }
 
     // Map of active weekly CardEvents on the Home screen for the currently selected CardType
@@ -623,36 +688,22 @@ fun SmartAttendanceScreen(
             SwipeSessionMode.NormalAttendance -> recordsByStudentId.toMap()
             is SwipeSessionMode.CardMode -> {
                 val card = sessionMode.cardType
+                val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, card)
                 val result = LinkedHashMap<String, AttendanceRecord>()
                 for (stu in orderedStudents) {
                     val sessionKey = "${card.id}_${stu.id}"
                     val sessionRec = cardSessionRecordsByKey[sessionKey]
                     val liveCardEvent = weeklyCardEventByStudentId[stu.id]
                     if (sessionRec != null) {
-                        if (sessionRec.attendanceStatus == AttendanceStatus.ABSENT && liveCardEvent != null) {
-                            result[stu.id] = AttendanceRecord(
-                                id = "${activeWeekKey}_${card.id}_${stu.id}",
-                                groupId = groupId,
-                                studentId = stu.id,
-                                studentName = stu.name,
-                                status = AttendanceStatus.PRESENT.id,
-                                weekKey = activeWeekKey,
-                                servantId = liveCardEvent.servantId.ifBlank { currentUserId },
-                                servantName = liveCardEvent.servantName.ifBlank { servantDisplayName },
-                                note = "",
-                                memberUids = memberUids
-                            )
-                        } else {
-                            result[stu.id] = sessionRec
-                        }
+                        result[stu.id] = sessionRec
                     } else if (liveCardEvent != null) {
                         result[stu.id] = AttendanceRecord(
-                            id = "${activeWeekKey}_${card.id}_${stu.id}",
+                            id = AttendanceRecord.buildDocId(cardWeekKey, stu.id),
                             groupId = groupId,
                             studentId = stu.id,
                             studentName = stu.name,
                             status = AttendanceStatus.PRESENT.id,
-                            weekKey = activeWeekKey,
+                            weekKey = cardWeekKey,
                             servantId = liveCardEvent.servantId.ifBlank { currentUserId },
                             servantName = liveCardEvent.servantName.ifBlank { servantDisplayName },
                             note = "",
@@ -665,12 +716,23 @@ fun SmartAttendanceScreen(
         }
     }
 
+    // Hydrate Normal Attendance and all Card modes from disk cache + live Firestore listener
     LaunchedEffect(groupId, activeWeekKey) {
         if (groupId.isBlank() || activeWeekKey.isBlank()) return@LaunchedEffect
         val diskRecords = LocalClassroomCache.loadWeeklyAttendanceAsync(groupId, activeWeekKey)
         for (rec in diskRecords) {
             if (rec.studentId.isNotBlank() && !optimisticOverrides.containsKey(rec.studentId)) {
                 recordsByStudentId[rec.studentId] = rec
+            }
+        }
+        for (card in CardType.entries) {
+            val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, card)
+            val cardDiskRecords = LocalClassroomCache.loadWeeklyAttendanceAsync(groupId, cardWeekKey)
+            for (rec in cardDiskRecords) {
+                val sessionKey = "${card.id}_${rec.studentId}"
+                if (rec.studentId.isNotBlank() && !cardOptimisticOverrides.containsKey(sessionKey)) {
+                    cardSessionRecordsByKey[sessionKey] = rec
+                }
             }
         }
         kamRepository.observeWeeklyAttendance(groupId, activeWeekKey).collect { cloudList ->
@@ -688,6 +750,32 @@ fun SmartAttendanceScreen(
                 }
             }
             LocalClassroomCache.saveWeeklyAttendance(groupId, activeWeekKey, recordsByStudentId.values.toList())
+        }
+    }
+
+    LaunchedEffect(groupId, activeWeekKey, selectedCardType) {
+        val card = selectedCardType ?: return@LaunchedEffect
+        if (groupId.isBlank() || activeWeekKey.isBlank()) return@LaunchedEffect
+        val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, card)
+        val prefix = "${card.id}_"
+        kamRepository.observeWeeklyAttendance(groupId, cardWeekKey).collect { cloudList ->
+            val currentSessionKeys = cloudList.map { "${card.id}_${it.studentId}" }.toSet()
+            val toRemove = cardSessionRecordsByKey.keys.filter { key ->
+                key.startsWith(prefix) && key !in currentSessionKeys && !cardOptimisticOverrides.containsKey(key)
+            }
+            toRemove.forEach { cardSessionRecordsByKey.remove(it) }
+            for (rec in cloudList) {
+                if (rec.studentId.isNotBlank()) {
+                    val sessionKey = "${card.id}_${rec.studentId}"
+                    cardSessionRecordsByKey[sessionKey] = rec
+                    if (cardOptimisticOverrides[sessionKey]?.status == rec.status &&
+                        cardOptimisticOverrides[sessionKey]?.note == rec.note
+                    ) {
+                        cardOptimisticOverrides.remove(sessionKey)
+                    }
+                }
+            }
+            persistCardModeRecordsToLocalCache(card)
         }
     }
 
@@ -821,77 +909,94 @@ fun SmartAttendanceScreen(
         }
     }
 
-    // 4. Navigation & Queue State
-    var currentIndex by rememberSaveable(groupId, activeWeekKey, selectedModeKey) { mutableIntStateOf(0) }
+    // 4. Navigation & Dynamic Remaining Queue State (with Skip Wrap-Around to end of queue)
+    var editingPreparedStudentIndex by rememberSaveable(groupId, activeWeekKey, selectedModeKey) { mutableIntStateOf(0) }
     var showSummaryView by rememberSaveable(groupId, activeWeekKey, selectedModeKey) { mutableStateOf(false) }
     var isEditingSpecificPreparedStudent by rememberSaveable(groupId, activeWeekKey, selectedModeKey) { mutableStateOf(false) }
-    var hasInitializedIndex by remember(groupId, activeWeekKey, selectedModeKey) { mutableStateOf(false) }
     var permissionErrorMessage by remember { mutableStateOf<String?>(null) }
     var studentPendingIssueNote by remember { mutableStateOf<Student?>(null) }
     val undoStack = remember { mutableStateListOf<AttendanceActionHistoryEntry>() }
 
-    // Jump to the first unprepared student once a session mode has been chosen from the Star button
-    LaunchedEffect(orderedStudents.size, activeRecordsByStudentId.size, selectedModeKey, isModeSelected) {
+    // Ordered list of skipped student IDs for the active mode (persisted locally so wrap-around order survives screen exit)
+    val skippedStudentIds = remember(groupId, activeWeekKey, selectedModeKey) {
+        val list = mutableStateListOf<String>()
+        if (selectedModeKey.isNotBlank() && selectedModeKey != MODE_KEY_UNSELECTED) {
+            list.addAll(LocalClassroomCache.getSmartSwipeSkippedOrder(groupId, activeWeekKey, selectedModeKey))
+        }
+        list
+    }
+
+    // Active swipe deck: contains ONLY students not yet swiped (right/left) or commented (issue),
+    // with non-tunic students first (unskipped then skipped) and White Tunic children grouped at the very end!
+    val remainingStudentsQueue: List<Student> = remember(
+        orderedStudents,
+        activeRecordsByStudentId,
+        skippedStudentIds.toList(),
+        isModeSelected
+    ) {
+        val baseList = if (!isModeSelected) {
+            orderedStudents
+        } else {
+            orderedStudents.filter { !activeRecordsByStudentId.containsKey(it.id) }
+        }
+        val skippedOrderMap = skippedStudentIds.withIndex().associate { it.value to it.index }
+        fun orderSubgroup(subgroup: List<Student>): List<Student> {
+            if (skippedOrderMap.isEmpty()) return subgroup
+            val unskipped = subgroup.filter { !skippedOrderMap.containsKey(it.id) }
+            val skipped = subgroup
+                .filter { skippedOrderMap.containsKey(it.id) }
+                .sortedBy { skippedOrderMap[it.id] ?: Int.MAX_VALUE }
+            return unskipped + skipped
+        }
+        val regularGroup = orderSubgroup(baseList.filter { !it.wearingTunic })
+        val tunicGroup = orderSubgroup(baseList.filter { it.wearingTunic })
+        regularGroup + tunicGroup
+    }
+
+    var dismissedTunicSeparator by rememberSaveable(groupId, activeWeekKey, selectedModeKey) {
+        mutableStateOf(false)
+    }
+    val hasRemainingRegularStudents = remember(remainingStudentsQueue) {
+        remainingStudentsQueue.any { !it.wearingTunic }
+    }
+    val remainingTunicStudents = remember(remainingStudentsQueue) {
+        remainingStudentsQueue.filter { it.wearingTunic }
+    }
+    LaunchedEffect(hasRemainingRegularStudents) {
+        if (hasRemainingRegularStudents) {
+            dismissedTunicSeparator = false
+        }
+    }
+
+    // Automatically show summary view when all students have been swiped/commented in the selected mode
+    LaunchedEffect(orderedStudents.size, remainingStudentsQueue.size, selectedModeKey, isModeSelected, isEditingSpecificPreparedStudent) {
         if (!isModeSelected) {
-            currentIndex = 0
             showSummaryView = false
-            hasInitializedIndex = false
             return@LaunchedEffect
         }
-        if (!hasInitializedIndex && orderedStudents.isNotEmpty()) {
-            val firstUnprepared = orderedStudents.indexOfFirst { stu ->
-                !activeRecordsByStudentId.containsKey(stu.id)
-            }
-            if (firstUnprepared >= 0) {
-                currentIndex = firstUnprepared
-                hasInitializedIndex = true
-            } else if (activeRecordsByStudentId.size >= orderedStudents.size) {
-                showSummaryView = true
-                hasInitializedIndex = true
-            }
-        }
-    }
-
-    fun advanceToNextUnpreparedFrom(startIndex: Int, updatedStudentId: String? = null) {
-        if (orderedStudents.isEmpty()) {
+        if (orderedStudents.isNotEmpty() && remainingStudentsQueue.isEmpty() && !isEditingSpecificPreparedStudent) {
+            flushPendingSystemChatNow()
             showSummaryView = true
-            return
         }
-        isEditingSpecificPreparedStudent = false
-        for (offset in 1..orderedStudents.size) {
-            val candidateIdx = (startIndex + offset) % orderedStudents.size
-            val candidateStu = orderedStudents[candidateIdx]
-            if (candidateStu.id != updatedStudentId && !activeRecordsByStudentId.containsKey(candidateStu.id)) {
-                currentIndex = candidateIdx
-                return
-            }
-        }
-        // All students have been prepared! Flush any pending system message and show summary
-        flushPendingSystemChatNow()
-        showSummaryView = true
     }
 
-    // 5. Preload the closest 3 upcoming students' large photos in the background (Dispatchers.IO)
-    LaunchedEffect(currentIndex, orderedStudents, activeRecordsByStudentId.size, showSummaryView) {
+    // 5. Preload the closest 4 upcoming students' large photos in the background (Dispatchers.IO)
+    LaunchedEffect(remainingStudentsQueue, editingPreparedStudentIndex, isEditingSpecificPreparedStudent, showSummaryView) {
         if (showSummaryView || orderedStudents.isEmpty()) return@LaunchedEffect
         val upcoming = ArrayList<Student>(4)
-        val safeStart = currentIndex.coerceIn(0, orderedStudents.lastIndex)
-        upcoming.add(orderedStudents[safeStart])
-        var step = 1
-        while (upcoming.size < 4 && step < orderedStudents.size) {
-            val idx = (safeStart + step) % orderedStudents.size
-            val candidate = orderedStudents[idx]
-            if (!activeRecordsByStudentId.containsKey(candidate.id) || upcoming.size < 4) {
-                upcoming.add(candidate)
-            }
-            step++
+        if (isEditingSpecificPreparedStudent) {
+            val safeIdx = editingPreparedStudentIndex.coerceIn(0, orderedStudents.lastIndex)
+            upcoming.add(orderedStudents[safeIdx])
+        } else {
+            upcoming.addAll(remainingStudentsQueue.take(4))
         }
-        // Preload current + next 3 photos on Dispatchers.IO
-        StudentAvatarImageHelper.preloadNextAttendancePhotosAsync(
-            context = context,
-            upcomingStudents = upcoming,
-            count = 4
-        )
+        if (upcoming.isNotEmpty()) {
+            StudentAvatarImageHelper.preloadNextAttendancePhotosAsync(
+                context = context,
+                upcomingStudents = upcoming,
+                count = 4
+            )
+        }
     }
 
     fun canModifyRecord(existing: AttendanceRecord?): Boolean {
@@ -902,6 +1007,62 @@ fun SmartAttendanceScreen(
     fun triggerSelectCardPrompt() {
         showSelectCardPrompt = true
         starPulseTrigger += 1
+    }
+
+    fun skipStudentToBackOfQueue(student: Student) {
+        if (!isModeSelected) {
+            triggerSelectCardPrompt()
+            return
+        }
+        permissionErrorMessage = null
+        if (isEditingSpecificPreparedStudent) {
+            isEditingSpecificPreparedStudent = false
+            if (remainingStudentsQueue.isEmpty()) {
+                showSummaryView = true
+            }
+            return
+        }
+        if (remainingStudentsQueue.isEmpty()) {
+            showSummaryView = true
+            return
+        }
+        val sameSubgroupQueue = remainingStudentsQueue.filter { it.wearingTunic == student.wearingTunic }
+        if (sameSubgroupQueue.size <= 1) {
+            val toastText = if (student.wearingTunic) {
+                "لم يتبقَّ سوى هذا الطفل (#${student.studentNumber}) في مجموعة أطفال التونية"
+            } else if (remainingTunicStudents.isNotEmpty()) {
+                "هذا آخر طفل (#${student.studentNumber}) قبل مجموعة أطفال التونية"
+            } else {
+                "لم يتبقَّ سوى هذا الطفل (#${student.studentNumber}) في نهاية الطابور"
+            }
+            Toast.makeText(
+                context,
+                toastText,
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+
+        undoStack.add(
+            AttendanceActionHistoryEntry(
+                modeCardType = selectedCardType,
+                student = student,
+                previousRecord = null,
+                appliedStatus = AttendanceStatus.PRESENT,
+                appliedNote = "",
+                isSkipAction = true,
+                previousSkippedOrder = skippedStudentIds.toList()
+            )
+        )
+
+        skippedStudentIds.remove(student.id)
+        skippedStudentIds.add(student.id)
+        LocalClassroomCache.saveSmartSwipeSkippedOrder(
+            groupId = groupId,
+            weekKey = activeWeekKey,
+            modeKey = selectedModeKey,
+            skippedStudentIds = skippedStudentIds.toList()
+        )
     }
 
     fun recordStudentAttendance(
@@ -922,6 +1083,16 @@ fun SmartAttendanceScreen(
         }
         permissionErrorMessage = null
         val cleanNote = note.trim().take(AttendanceRecord.MAX_NOTE_LENGTH)
+        val previousSkippedSnapshot = skippedStudentIds.toList()
+
+        if (skippedStudentIds.remove(student.id)) {
+            LocalClassroomCache.saveSmartSwipeSkippedOrder(
+                groupId = groupId,
+                weekKey = activeWeekKey,
+                modeKey = selectedModeKey,
+                skippedStudentIds = skippedStudentIds.toList()
+            )
+        }
 
         if (card == null) {
             // Normal Attendance Mode
@@ -931,7 +1102,8 @@ fun SmartAttendanceScreen(
                     student = student,
                     previousRecord = existing,
                     appliedStatus = status,
-                    appliedNote = cleanNote
+                    appliedNote = cleanNote,
+                    previousSkippedOrder = previousSkippedSnapshot
                 )
             )
 
@@ -974,7 +1146,8 @@ fun SmartAttendanceScreen(
                 )
             }
         } else {
-            // Card Swipe Mode (any enabled CardType including Custom Elder Card) — syncs immediately with Home Screen
+            // Card Swipe Mode (any enabled CardType including Custom Elder Card) — persisted locally + in Firestore!
+            val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, card)
             val sessionKey = "${card.id}_${student.id}"
             val cardDisplayTitle = card.displayTitle(customCardConfig)
             val previousSessionRec = cardSessionRecordsByKey[sessionKey]
@@ -1032,25 +1205,52 @@ fun SmartAttendanceScreen(
                     appliedStatus = status,
                     appliedNote = cleanNote,
                     didAwardCardOnHome = didAwardOnHome,
-                    removedCardEventFromHome = removedHomeEvent
+                    removedCardEventFromHome = removedHomeEvent,
+                    previousSkippedOrder = previousSkippedSnapshot
                 )
             )
 
-            cardSessionRecordsByKey[sessionKey] = AttendanceRecord(
-                id = "${activeWeekKey}_${card.id}_${student.id}",
+            val optimisticCardRec = AttendanceRecord(
+                id = AttendanceRecord.buildDocId(cardWeekKey, student.id),
                 groupId = groupId,
                 studentId = student.id,
                 studentName = student.name,
                 status = status.id,
-                weekKey = activeWeekKey,
+                weekKey = cardWeekKey,
                 servantId = currentUserId,
                 servantName = servantDisplayName,
                 note = cleanNote,
-                memberUids = memberUids
+                memberUids = memberUids,
+                createdAt = previousSessionRec?.createdAt,
+                updatedAt = null
             )
+            cardOptimisticOverrides[sessionKey] = optimisticCardRec
+            cardSessionRecordsByKey[sessionKey] = optimisticCardRec
+            persistCardModeRecordsToLocalCache(card)
+
+            attendanceIoScope.launch {
+                kamRepository.upsertAttendanceRecord(
+                    groupId = groupId,
+                    student = student,
+                    weekKey = cardWeekKey,
+                    status = status,
+                    servantName = servantDisplayName,
+                    note = cleanNote,
+                    memberUids = memberUids,
+                    existingRecord = previousSessionRec,
+                    waitForServerAck = false
+                )
+            }
         }
 
-        advanceToNextUnpreparedFrom(currentIndex, updatedStudentId = student.id)
+        isEditingSpecificPreparedStudent = false
+        val anyRemaining = orderedStudents.any { stu ->
+            stu.id != student.id && !activeRecordsByStudentId.containsKey(stu.id)
+        }
+        if (!anyRemaining) {
+            flushPendingSystemChatNow()
+            showSummaryView = true
+        }
     }
 
     fun undoLastGesture() {
@@ -1060,6 +1260,28 @@ fun SmartAttendanceScreen(
         val prev = lastEntry.previousRecord
         val entryCard = lastEntry.modeCardType
         permissionErrorMessage = null
+
+        val targetModeKey = entryCard?.id ?: MODE_KEY_NORMAL_ATTENDANCE
+        if (selectedModeKey != targetModeKey) {
+            selectedModeKey = targetModeKey
+            LocalClassroomCache.saveSmartSwipeSelectedMode(groupId, activeWeekKey, targetModeKey)
+        }
+
+        // Restore previous skipped order snapshot so the undone student returns right in front of the servant
+        skippedStudentIds.clear()
+        skippedStudentIds.addAll(lastEntry.previousSkippedOrder)
+        LocalClassroomCache.saveSmartSwipeSkippedOrder(
+            groupId = groupId,
+            weekKey = activeWeekKey,
+            modeKey = targetModeKey,
+            skippedStudentIds = skippedStudentIds.toList()
+        )
+
+        if (lastEntry.isSkipAction) {
+            showSummaryView = false
+            isEditingSpecificPreparedStudent = false
+            return
+        }
 
         if (entryCard == null) {
             if (prev == null) {
@@ -1100,15 +1322,37 @@ fun SmartAttendanceScreen(
                 }
             }
         } else {
-            // Switch back to that card mode if needed
-            if (selectedModeKey != entryCard.id) {
-                selectedModeKey = entryCard.id
-            }
+            val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, entryCard)
             val sessionKey = "${entryCard.id}_${stu.id}"
             if (prev == null) {
+                cardOptimisticOverrides[sessionKey] = null
                 cardSessionRecordsByKey.remove(sessionKey)
+                persistCardModeRecordsToLocalCache(entryCard)
+                val docId = AttendanceRecord.buildDocId(cardWeekKey, stu.id)
+                attendanceIoScope.launch {
+                    kamRepository.deleteAttendanceRecord(
+                        groupId = groupId,
+                        docId = docId,
+                        waitForServerAck = false
+                    )
+                }
             } else {
+                cardOptimisticOverrides[sessionKey] = prev
                 cardSessionRecordsByKey[sessionKey] = prev
+                persistCardModeRecordsToLocalCache(entryCard)
+                attendanceIoScope.launch {
+                    kamRepository.upsertAttendanceRecord(
+                        groupId = groupId,
+                        student = stu,
+                        weekKey = cardWeekKey,
+                        status = prev.attendanceStatus,
+                        servantName = prev.servantName,
+                        note = prev.note,
+                        memberUids = memberUids,
+                        existingRecord = prev,
+                        waitForServerAck = false
+                    )
+                }
             }
             queueOrUpdateSystemChatEvent(stu, null)
             if (lastEntry.didAwardCardOnHome) {
@@ -1130,7 +1374,7 @@ fun SmartAttendanceScreen(
 
         val targetIdx = orderedStudents.indexOfFirst { it.id == stu.id }
         if (targetIdx >= 0) {
-            currentIndex = targetIdx
+            editingPreparedStudentIndex = targetIdx
             showSummaryView = false
             isEditingSpecificPreparedStudent = prev != null
         }
@@ -1156,13 +1400,25 @@ fun SmartAttendanceScreen(
                 )
             }
         } else {
+            val cardWeekKey = AttendanceRecord.buildCardSwipeWeekKey(activeWeekKey, card)
             val sessionKey = "${card.id}_${student.id}"
+            cardOptimisticOverrides[sessionKey] = null
             cardSessionRecordsByKey.remove(sessionKey)
+            persistCardModeRecordsToLocalCache(card)
+            val docId = AttendanceRecord.buildDocId(cardWeekKey, student.id)
+            attendanceIoScope.launch {
+                kamRepository.deleteAttendanceRecord(
+                    groupId = groupId,
+                    docId = docId,
+                    waitForServerAck = false
+                )
+            }
             val matchingHomeEvents = state.cardEvents.filter {
                 it.studentId == student.id && it.cardType == card.id && it.weekKey == activeWeekKey
             }
             matchingHomeEvents.forEach { ev -> onUndoCardEvent(ev) }
         }
+        isEditingSpecificPreparedStudent = false
     }
 
     BackHandler(enabled = com.example.ui.theme.LocalIsTabActive.current) {
@@ -1197,7 +1453,7 @@ fun SmartAttendanceScreen(
                     } else if (showSummaryView) {
                         totalCount
                     } else {
-                        (currentIndex.coerceIn(0, totalCount - 1) + 1)
+                        (preparedCount + 1).coerceAtMost(totalCount)
                     }
 
                     SmartAttendanceTopHeader(
@@ -1225,10 +1481,10 @@ fun SmartAttendanceScreen(
                             if (newKey != selectedModeKey) {
                                 flushPendingSystemChatNow()
                                 selectedModeKey = newKey
+                                LocalClassroomCache.saveSmartSwipeSelectedMode(groupId, activeWeekKey, newKey)
                                 permissionErrorMessage = null
                                 isEditingSpecificPreparedStudent = false
                                 showSummaryView = false
-                                hasInitializedIndex = false
                             }
                             showSelectCardPrompt = false
                             starMenuExpanded = false
@@ -1295,7 +1551,7 @@ fun SmartAttendanceScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                    } else if (showSummaryView && isModeSelected) {
+                    } else if ((showSummaryView || (remainingStudentsQueue.isEmpty() && !isEditingSpecificPreparedStudent)) && isModeSelected) {
                         SmartAttendanceSummaryView(
                             selectedCardType = selectedCardType,
                             customCardConfig = customCardConfig,
@@ -1305,15 +1561,13 @@ fun SmartAttendanceScreen(
                             isAdmin = state.isAdmin,
                             currentUserId = currentUserId,
                             onSelectStudentToEdit = { index ->
-                                currentIndex = index
+                                editingPreparedStudentIndex = index
                                 isEditingSpecificPreparedStudent = true
                                 showSummaryView = false
                             },
                             onAdminDeleteRecord = ::adminDeleteRecord,
                             onResumeUnprepared = {
-                                val nextIdx = orderedStudents.indexOfFirst { !activeRecordsByStudentId.containsKey(it.id) }
-                                if (nextIdx >= 0) {
-                                    currentIndex = nextIdx
+                                if (remainingStudentsQueue.isNotEmpty()) {
                                     isEditingSpecificPreparedStudent = false
                                     showSummaryView = false
                                 }
@@ -1323,23 +1577,26 @@ fun SmartAttendanceScreen(
                                 onClose()
                             }
                         )
+                    } else if (!isEditingSpecificPreparedStudent && !hasRemainingRegularStudents && remainingTunicStudents.isNotEmpty() && !dismissedTunicSeparator) {
+                        WhiteTunicGroupSeparatorCard(
+                            tunicStudents = remainingTunicStudents,
+                            selectedCardType = selectedCardType,
+                            customCardConfig = customCardConfig,
+                            canUndo = undoStack.isNotEmpty(),
+                            onStartTunicGroup = {
+                                dismissedTunicSeparator = true
+                            },
+                            onUndo = ::undoLastGesture
+                        )
                     } else {
-                        val safeIndex = currentIndex.coerceIn(0, orderedStudents.lastIndex)
-                        val currentStudent = orderedStudents[safeIndex]
+                        val currentStudent = if (isEditingSpecificPreparedStudent) {
+                            orderedStudents[editingPreparedStudentIndex.coerceIn(0, orderedStudents.lastIndex)]
+                        } else {
+                            remainingStudentsQueue.firstOrNull() ?: orderedStudents.first()
+                        }
                         val currentBlock = blockById[currentStudent.blockId]
                         val existingRecord = activeRecordsByStudentId[currentStudent.id]
-
-                        // Automatically skip already-prepared student once a mode is active unless explicitly editing
-                        LaunchedEffect(currentStudent.id, existingRecord != null, isEditingSpecificPreparedStudent, selectedModeKey, isModeSelected) {
-                            if (isModeSelected && existingRecord != null && !isEditingSpecificPreparedStudent) {
-                                val hasAnyUnprepared = orderedStudents.any { !activeRecordsByStudentId.containsKey(it.id) }
-                                if (hasAnyUnprepared) {
-                                    advanceToNextUnpreparedFrom(safeIndex)
-                                } else {
-                                    showSummaryView = true
-                                }
-                            }
-                        }
+                        val isCurrentlySkipped = currentStudent.id in skippedStudentIds
 
                         SmartAttendanceSwipeCardContent(
                             isModeSelected = isModeSelected,
@@ -1348,8 +1605,9 @@ fun SmartAttendanceScreen(
                             student = currentStudent,
                             block = currentBlock,
                             existingRecord = existingRecord,
-                            currentIndex = safeIndex,
+                            remainingStudentsCount = remainingStudentsQueue.size,
                             totalStudents = orderedStudents.size,
+                            isSkippedWrapped = isCurrentlySkipped,
                             isAdmin = state.isAdmin,
                             currentUserId = currentUserId,
                             canUndo = undoStack.isNotEmpty(),
@@ -1370,18 +1628,40 @@ fun SmartAttendanceScreen(
                                     studentPendingIssueNote = currentStudent
                                 }
                             },
+                            onSkipToBack = {
+                                skipStudentToBackOfQueue(currentStudent)
+                            },
                             onUndo = ::undoLastGesture,
                             onNavigatePrev = {
-                                if (orderedStudents.isNotEmpty()) {
-                                    isEditingSpecificPreparedStudent = true
-                                    currentIndex = if (safeIndex - 1 < 0) orderedStudents.lastIndex else safeIndex - 1
+                                if (!isModeSelected) {
+                                    triggerSelectCardPrompt()
+                                } else if (isEditingSpecificPreparedStudent) {
+                                    val prevIdx = if (editingPreparedStudentIndex - 1 < 0) orderedStudents.lastIndex else editingPreparedStudentIndex - 1
+                                    editingPreparedStudentIndex = prevIdx
+                                } else {
+                                    // Bring the last student in the current subgroup (regular or tunic) to the front of that subgroup
+                                    val sameSubgroup = remainingStudentsQueue.filter { it.wearingTunic == currentStudent.wearingTunic }
+                                    if (sameSubgroup.size > 1) {
+                                        val lastStu = sameSubgroup.last()
+                                        val otherSubgroupSkipped = skippedStudentIds.filter { id ->
+                                            sameSubgroup.none { it.id == id }
+                                        }
+                                        val newSubgroupSkipped = sameSubgroup
+                                            .filter { it.id != lastStu.id }
+                                            .map { it.id }
+                                        skippedStudentIds.clear()
+                                        skippedStudentIds.addAll(otherSubgroupSkipped + newSubgroupSkipped)
+                                        LocalClassroomCache.saveSmartSwipeSkippedOrder(
+                                            groupId = groupId,
+                                            weekKey = activeWeekKey,
+                                            modeKey = selectedModeKey,
+                                            skippedStudentIds = skippedStudentIds.toList()
+                                        )
+                                    }
                                 }
                             },
                             onNavigateNext = {
-                                if (orderedStudents.isNotEmpty()) {
-                                    isEditingSpecificPreparedStudent = true
-                                    currentIndex = (safeIndex + 1) % orderedStudents.size
-                                }
+                                skipStudentToBackOfQueue(currentStudent)
                             },
                             onAdminDeleteRecord = {
                                 adminDeleteRecord(currentStudent)
@@ -1984,8 +2264,9 @@ private fun SmartAttendanceSwipeCardContent(
     student: Student,
     block: ServantBlock?,
     existingRecord: AttendanceRecord?,
-    currentIndex: Int,
+    remainingStudentsCount: Int,
     totalStudents: Int,
+    isSkippedWrapped: Boolean = false,
     isAdmin: Boolean,
     currentUserId: String,
     canUndo: Boolean,
@@ -1993,6 +2274,7 @@ private fun SmartAttendanceSwipeCardContent(
     onSwipePresent: () -> Unit,
     onSwipeAbsent: () -> Unit,
     onSwipeIssue: () -> Unit,
+    onSkipToBack: () -> Unit,
     onUndo: () -> Unit,
     onNavigatePrev: () -> Unit,
     onNavigateNext: () -> Unit,
@@ -2181,7 +2463,7 @@ private fun SmartAttendanceSwipeCardContent(
                         .padding(horizontal = 10.dp, vertical = 10.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // Top Metadata Row inside Card: Block Color Badge + Student Number
+                    // Top Metadata Row inside Card: Block Color Badge + Student Sequential Number (never changes on skip!)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -2212,17 +2494,51 @@ private fun SmartAttendanceSwipeCardContent(
                             }
                         }
 
-                        Surface(
-                            color = MaterialTheme.colorScheme.primaryContainer,
-                            shape = RoundedCornerShape(12.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Text(
-                                text = "رقم #${student.studentNumber}",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
+                            if (student.wearingTunic) {
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.2.dp, Color(0xFF0284C7))
+                                ) {
+                                    Text(
+                                        text = "🥼 لابس تونية",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color(0xFF0369A1),
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            if (isSkippedWrapped) {
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text(
+                                        text = "⏭ عاد من التخطي",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text(
+                                    text = "رقم #${student.studentNumber}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
                         }
                     }
 
@@ -2338,7 +2654,7 @@ private fun SmartAttendanceSwipeCardContent(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Student Name + Navigation between students (including already prepared ones for editing)
+                    // Student Name + Queue Navigation
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -2369,7 +2685,7 @@ private fun SmartAttendanceSwipeCardContent(
                                 modifier = Modifier.testTag("smart_attendance_student_name")
                             )
                             Text(
-                                text = "${currentIndex + 1} / $totalStudents",
+                                text = "المتبقي في الطابور: $remainingStudentsCount من $totalStudents",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Bold
@@ -2382,7 +2698,7 @@ private fun SmartAttendanceSwipeCardContent(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "الطفل التالي"
+                                contentDescription = "تخطي للطفل التالي"
                             )
                         }
                     }
@@ -2390,9 +2706,9 @@ private fun SmartAttendanceSwipeCardContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Quick Action Buttons + Undo Row
+        // Row 1: Primary Decision Buttons (Present | Issue | Absent)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2406,7 +2722,7 @@ private fun SmartAttendanceSwipeCardContent(
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("btn_mark_present")
@@ -2428,14 +2744,14 @@ private fun SmartAttendanceSwipeCardContent(
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("btn_mark_issue")
             ) {
                 Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("مشكلة", fontWeight = FontWeight.ExtraBold)
+                Text("مشكلة", fontWeight = FontWeight.ExtraBold, maxLines = 1)
             }
 
             // Absent (Left)
@@ -2446,7 +2762,7 @@ private fun SmartAttendanceSwipeCardContent(
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
                 modifier = Modifier
                     .weight(1f)
                     .testTag("btn_mark_absent")
@@ -2459,14 +2775,47 @@ private fun SmartAttendanceSwipeCardContent(
                     maxLines = 1
                 )
             }
+        }
 
-            // Undo Last Gesture
+        Spacer(modifier = Modifier.height(6.dp))
+
+        // Row 2: Skip to End of Queue (keeping studentNumber) + Undo Last Action
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Skip child -> wraps around to the very end of the remaining queue with their same sequential studentNumber
+            FilledTonalButton(
+                onClick = onSkipToBack,
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1.4f)
+                    .testTag("btn_skip_student_to_end")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "تخطي لآخر القائمة",
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "تخطي لآخر الطابور (#${student.studentNumber})",
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+            }
+
+            // Undo Last Gesture or Skip
             OutlinedButton(
                 onClick = onUndo,
                 enabled = canUndo,
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 12.dp),
-                modifier = Modifier.testTag("btn_undo_last_attendance")
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("btn_undo_last_attendance")
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.Undo,
@@ -2474,7 +2823,7 @@ private fun SmartAttendanceSwipeCardContent(
                     modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(4.dp))
-                Text("تراجع", fontWeight = FontWeight.Bold)
+                Text("تراجع", fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }
@@ -2935,6 +3284,21 @@ private fun SummaryStudentRow(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    if (student.wearingTunic) {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, Color(0xFF0284C7))
+                        ) {
+                            Text(
+                                text = "🥼 تونية",
+                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFF0369A1),
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
                     if (block != null) {
                         Text(
                             text = "• ${block.servantName}",
@@ -2991,3 +3355,225 @@ private fun SummaryStudentRow(
         }
     }
 }
+
+@Composable
+private fun WhiteTunicGroupSeparatorCard(
+    tunicStudents: List<Student>,
+    selectedCardType: CardType?,
+    customCardConfig: CustomCardConfig,
+    canUndo: Boolean,
+    onStartTunicGroup: () -> Unit,
+    onUndo: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val offsetX = remember { Animatable(0f) }
+    val offsetY = remember { Animatable(0f) }
+    val tunicAccent = Color(0xFF0284C7)
+    val modeTitle = selectedCardType?.displayTitle(customCardConfig) ?: "الحضور العادي"
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Card(
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surface
+            ),
+            border = BorderStroke(2.dp, tunicAccent.copy(alpha = 0.75f)),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .graphicsLayer {
+                    translationX = offsetX.value
+                    translationY = offsetY.value.coerceAtLeast(-40f)
+                    rotationZ = (offsetX.value / 28f).coerceIn(-10f, 10f)
+                }
+                .pointerInput(tunicStudents.size) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            if (abs(offsetX.value) > 110f || offsetY.value > 110f) {
+                                scope.launch {
+                                    offsetX.snapTo(0f)
+                                    offsetY.snapTo(0f)
+                                    onStartTunicGroup()
+                                }
+                            } else {
+                                scope.launch {
+                                    launch { offsetX.animateTo(0f, tween(180)) }
+                                    launch { offsetY.animateTo(0f, tween(180)) }
+                                }
+                            }
+                        },
+                        onDragCancel = {
+                            scope.launch {
+                                launch { offsetX.animateTo(0f, tween(180)) }
+                                launch { offsetY.animateTo(0f, tween(180)) }
+                            }
+                        },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            scope.launch {
+                                offsetX.snapTo(offsetX.value + dragAmount.x)
+                                offsetY.snapTo((offsetY.value + dragAmount.y).coerceAtLeast(-40f))
+                            }
+                        }
+                    )
+                }
+                .testTag("smart_attendance_tunic_separator_card")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(18.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White,
+                    border = BorderStroke(3.dp, tunicAccent),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier.size(116.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = "🥼",
+                            fontSize = 62.sp
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    color = tunicAccent.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, tunicAccent.copy(alpha = 0.45f))
+                ) {
+                    Text(
+                        text = "كارت فاصل أطفال التونية • $modeTitle",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = tunicAccent,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Text(
+                    text = "مجموعة أطفال التونية (الجلابية البيضاء)",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                Text(
+                    text = "تم الانتهاء من باقي الفصل — المتبقي الآن ${tunicStudents.size} من الأطفال لابسي التونية في آخر الطابور:",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, tunicAccent.copy(alpha = 0.30f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        tunicStudents.take(5).forEach { stu ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "🥼",
+                                    fontSize = 14.sp
+                                )
+                                Text(
+                                    text = "#${stu.studentNumber} — ${stu.name}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        if (tunicStudents.size > 5) {
+                            Text(
+                                text = "+ ${tunicStudents.size - 5} أطفال آخرين لابسين التونية...",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = tunicAccent
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Button(
+                onClick = onStartTunicGroup,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = tunicAccent,
+                    contentColor = Color.White
+                ),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                modifier = Modifier
+                    .weight(1.6f)
+                    .testTag("btn_start_tunic_group")
+            ) {
+                Text(
+                    text = "🥼 بدء سحب أطفال التونية (${tunicStudents.size})",
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+            }
+
+            if (canUndo) {
+                OutlinedButton(
+                    onClick = onUndo,
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("btn_tunic_separator_undo")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Undo,
+                        contentDescription = "تراجع",
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("تراجع", fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+

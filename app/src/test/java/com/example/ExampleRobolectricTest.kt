@@ -186,7 +186,7 @@ class ExampleRobolectricTest {
                     onCreateBlock = { _, _, _ -> },
                     onMoveStudentToBlock = { _, _ -> },
                     onReorderStudent = { _, _ -> },
-                    onUpdateStudent = { _, _, _, _ -> },
+                    onUpdateStudent = { _, _, _, _, _, _, _, _ -> },
                     onDeleteStudent = {}
                 )
             }

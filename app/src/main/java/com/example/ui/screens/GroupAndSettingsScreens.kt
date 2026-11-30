@@ -2357,23 +2357,25 @@ fun SettingsScreen(
                 )
             }
         }
-        item(key = "policy_row_lock_student_transfer", contentType = "settings_policy_switch") {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface, RectangleShape)
-                    .padding(horizontal = 16.dp, vertical = 4.dp)
-            ) {
-                PolicySwitchRow(
-                    title = "قفل نقل الطلاب",
-                    subtitle = "عند التفعيل، لا يمكن للخادم نقل أي طفل من مكانه أو تغيير بلوكه (متاح للأمين ومساعده فقط)",
-                    checked = lockStudentTransfer,
-                    enabled = state.isAdmin,
-                    testTag = "switch_policy_lock_student_transfer",
-                    onCheckedChange = { checked ->
-                        persistGroupPolicies(nextLockStudentTransfer = checked)
-                    }
-                )
+        if (state.isAdmin) {
+            item(key = "policy_row_lock_student_transfer", contentType = "settings_policy_switch") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface, RectangleShape)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    PolicySwitchRow(
+                        title = "قفل نقل وتحريك الأطفال",
+                        subtitle = "عند التفعيل، تختفي أزرار تحريك الأطفال لأعلى/أسفل ونقلهم بين البلوكات من الشاشة الرئيسية (صلاحية الأمين فقط)",
+                        checked = lockStudentTransfer,
+                        enabled = true,
+                        testTag = "switch_policy_lock_student_transfer",
+                        onCheckedChange = { checked ->
+                            persistGroupPolicies(nextLockStudentTransfer = checked)
+                        }
+                    )
+                }
             }
         }
         item(key = "group_policy_footer", contentType = "settings_section_footer") {

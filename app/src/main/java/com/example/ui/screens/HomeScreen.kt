@@ -155,7 +155,7 @@ fun HomeScreen(
     onMoveBlock: (blockId: String, action: BlockMoveAction) -> Unit = { _, _ -> },
     onMoveStudentToBlock: (Student, String) -> Unit,
     onReorderStudent: (Student, Boolean) -> Unit,
-    onUpdateStudent: (Student, String, Int, String) -> Unit,
+    onUpdateStudent: (Student, String, Int, String, String, String, String, Boolean) -> Unit,
     onUpdateStudentAvatar: (Student, String) -> Unit = { _, _ -> },
     onDeleteStudent: (Student) -> Unit,
     onToggleBlockCollapsed: (String) -> Unit = {},
@@ -461,6 +461,7 @@ fun HomeScreen(
                 }
 
                 // 2. Search Results Section ABOVE all Servant Blocks (even if child's block is collapsed!)
+                val canTransferOrReorder = state.group?.lockStudentTransfer != true
                 if (query.isNotBlank()) {
                     item(key = "search_results_above_blocks", contentType = "search_results") {
                         SearchResultsWithBlockOwnerSection(
@@ -469,6 +470,7 @@ fun HomeScreen(
                             blocks = state.blocks,
                             enabledCards = state.enabledCardTypes,
                             state = state,
+                            canTransferBlock = canTransferOrReorder,
                             onClearSearch = {
                                 localSearchDraft = ""
                                 debouncedSearchQuery = ""
@@ -495,7 +497,6 @@ fun HomeScreen(
                 }
 
                 // 5. Servant Blocks ("بلوك لكل خادم وتحته أطفاله" — flattened into LazyColumn items for 60fps scrolling)
-                val canTransferOrReorder = state.isAdmin || state.group?.lockStudentTransfer != true
                 visibleBlocks.forEachIndexed { blockIdx, block ->
                     val blockStudents = studentsByBlockId[block.id].orEmpty()
                     val isCollapsed = isBlockCollapsed(block.id)
@@ -821,8 +822,17 @@ fun HomeScreen(
             canServantUndoOwnEvents = canUndoEvents,
             lockStudentTransfer = state.group?.lockStudentTransfer == true,
             onDismiss = { studentForDetailsSheet = null },
-            onSaveEdits = { newName, newNumber, newBlockId ->
-                onUpdateStudent(targetStudent, newName, newNumber, newBlockId)
+            onSaveEdits = { newName, newNumber, newBlockId, newPhoneNumber, newWhatsappNumber, newPersonalNote, newWearingTunic ->
+                onUpdateStudent(
+                    targetStudent,
+                    newName,
+                    newNumber,
+                    newBlockId,
+                    newPhoneNumber,
+                    newWhatsappNumber,
+                    newPersonalNote,
+                    newWearingTunic
+                )
             },
             onDeleteStudent = {
                 onDeleteStudent(targetStudent)

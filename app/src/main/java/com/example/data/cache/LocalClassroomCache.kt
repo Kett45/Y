@@ -579,6 +579,10 @@ object LocalClassroomCache {
         put("lastMemorizedText", s.lastMemorizedText)
         put("lastMemorizedBy", s.lastMemorizedBy)
         put("lastMemorizedAtMillis", s.lastMemorizedAtMillis)
+        put("phoneNumber", s.phoneNumber)
+        put("whatsappNumber", s.whatsappNumber)
+        put("personalNote", s.personalNote)
+        put("wearingTunic", s.wearingTunic)
     }
 
     private fun deserializeStudent(obj: JSONObject): Student {
@@ -610,7 +614,11 @@ object LocalClassroomCache {
             memberUids = jsonArrayToStringList(obj.optJSONArray("memberUids")),
             lastMemorizedText = obj.optString("lastMemorizedText", ""),
             lastMemorizedBy = obj.optString("lastMemorizedBy", ""),
-            lastMemorizedAtMillis = obj.optLong("lastMemorizedAtMillis", 0L)
+            lastMemorizedAtMillis = obj.optLong("lastMemorizedAtMillis", 0L),
+            phoneNumber = obj.optString("phoneNumber", ""),
+            whatsappNumber = obj.optString("whatsappNumber", ""),
+            personalNote = obj.optString("personalNote", ""),
+            wearingTunic = obj.optBoolean("wearingTunic", false)
         )
     }
 
@@ -939,6 +947,77 @@ object LocalClassroomCache {
                 ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     .edit()
                     .putString("attendance_$cacheKey", arr.toString())
+                    .apply()
+            }
+        }
+    }
+
+    private val memorySmartSwipeSelectedMode = ConcurrentHashMap<String, String>()
+    private val memorySmartSwipeSkippedOrder = ConcurrentHashMap<String, List<String>>()
+
+    fun getSmartSwipeSelectedMode(groupId: String, weekKey: String): String? {
+        if (groupId.isBlank() || weekKey.isBlank()) return null
+        val cacheKey = "${groupId}_$weekKey"
+        memorySmartSwipeSelectedMode[cacheKey]?.let { return it }
+        val ctx = appContext ?: return null
+        val saved = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("smart_swipe_mode_$cacheKey", null)
+            ?.takeIf { it.isNotBlank() }
+        if (saved != null) {
+            memorySmartSwipeSelectedMode[cacheKey] = saved
+        }
+        return saved
+    }
+
+    fun saveSmartSwipeSelectedMode(groupId: String, weekKey: String, modeKey: String) {
+        if (groupId.isBlank() || weekKey.isBlank()) return
+        val cacheKey = "${groupId}_$weekKey"
+        if (modeKey.isBlank()) {
+            memorySmartSwipeSelectedMode.remove(cacheKey)
+        } else {
+            memorySmartSwipeSelectedMode[cacheKey] = modeKey
+        }
+        val ctx = appContext ?: return
+        ioScope.launch {
+            ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString("smart_swipe_mode_$cacheKey", modeKey)
+                .apply()
+        }
+    }
+
+    fun getSmartSwipeSkippedOrder(groupId: String, weekKey: String, modeKey: String): List<String> {
+        if (groupId.isBlank() || weekKey.isBlank() || modeKey.isBlank()) return emptyList()
+        val cacheKey = "${groupId}_${weekKey}_$modeKey"
+        memorySmartSwipeSkippedOrder[cacheKey]?.let { return it }
+        val ctx = appContext ?: return emptyList()
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("smart_swipe_skipped_$cacheKey", null)
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val list = jsonArrayToStringList(JSONArray(raw))
+            memorySmartSwipeSkippedOrder[cacheKey] = list
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSmartSwipeSkippedOrder(
+        groupId: String,
+        weekKey: String,
+        modeKey: String,
+        skippedStudentIds: List<String>
+    ) {
+        if (groupId.isBlank() || weekKey.isBlank() || modeKey.isBlank()) return
+        val cacheKey = "${groupId}_${weekKey}_$modeKey"
+        val cleanList = skippedStudentIds.filter { it.isNotBlank() }.distinct()
+        memorySmartSwipeSkippedOrder[cacheKey] = cleanList
+        val ctx = appContext ?: return
+        ioScope.launch {
+            runCatching {
+                val arr = JSONArray(cleanList)
+                ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString("smart_swipe_skipped_$cacheKey", arr.toString())
                     .apply()
             }
         }

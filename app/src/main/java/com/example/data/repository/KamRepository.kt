@@ -2021,6 +2021,10 @@ class KamRepository(private val db: FirebaseFirestore) {
         newSortOrder: Long,
         memberUids: List<String>,
         newPosition: Double = (newSortOrder + 1).toDouble() * 1000.0,
+        newPhoneNumber: String? = null,
+        newWhatsappNumber: String? = null,
+        newPersonalNote: String? = null,
+        newWearingTunic: Boolean? = null,
         waitForServerAck: Boolean = true
     ): Result<Unit> = runCatching {
         requireUserId()
@@ -2029,18 +2033,29 @@ class KamRepository(private val db: FirebaseFirestore) {
         val docRef = db.collection("groups").document(groupId).collection("students").document(studentId)
         val safePosition = newPosition.coerceIn(-99_000_000.0, 99_000_000.0)
         try {
-            val task = docRef.update(
-                mapOf(
-                    "name" to cleanName,
-                    "studentNumber" to newStudentNumber.toLong().coerceIn(1L, 2000L),
-                    "blockId" to newBlockId.trim().take(80),
-                    "sortOrder" to newSortOrder.coerceIn(0L, 5000L),
-                    "position" to safePosition,
-                    "avatarInitials" to ArabicInitialsHelper.extractInitials(cleanName).take(10),
-                    "memberUids" to memberUids.distinct().take(MAX_SERVANTS_PER_GROUP),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
+            val payload = mutableMapOf<String, Any>(
+                "name" to cleanName,
+                "studentNumber" to newStudentNumber.toLong().coerceIn(1L, 2000L),
+                "blockId" to newBlockId.trim().take(80),
+                "sortOrder" to newSortOrder.coerceIn(0L, 5000L),
+                "position" to safePosition,
+                "avatarInitials" to ArabicInitialsHelper.extractInitials(cleanName).take(10),
+                "memberUids" to memberUids.distinct().take(MAX_SERVANTS_PER_GROUP),
+                "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (newPhoneNumber != null) {
+                payload["phoneNumber"] = newPhoneNumber.trim().take(32)
+            }
+            if (newWhatsappNumber != null) {
+                payload["whatsappNumber"] = newWhatsappNumber.trim().take(32)
+            }
+            if (newPersonalNote != null) {
+                payload["personalNote"] = newPersonalNote.trim().take(500)
+            }
+            if (newWearingTunic != null) {
+                payload["wearingTunic"] = newWearingTunic
+            }
+            val task = docRef.update(payload)
             if (waitForServerAck) {
                 task.await()
             }

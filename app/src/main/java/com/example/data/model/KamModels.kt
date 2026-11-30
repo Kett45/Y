@@ -455,6 +455,10 @@ data class Student(
     val lastMemorizedText: String = "",
     val lastMemorizedBy: String = "",
     val lastMemorizedAtMillis: Long = 0L,
+    val phoneNumber: String = "",
+    val whatsappNumber: String = "",
+    val personalNote: String = "",
+    val wearingTunic: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -1313,6 +1317,14 @@ data class AttendanceRecord(
 
         fun buildDocId(weekKey: String, studentId: String): String {
             return "${weekKey.trim()}_${studentId.trim()}"
+        }
+
+        fun buildCardSwipeWeekKey(weekKey: String, cardType: CardType): String {
+            return "C${cardType.ordinal}_${weekKey.trim()}"
+        }
+
+        fun isCardSwipeWeekKey(weekKey: String): Boolean {
+            return weekKey.trim().startsWith("C") && weekKey.contains("_")
         }
     }
 }
