@@ -707,12 +707,6 @@ fun AuthenticatedKamApp(
                             homeResetSignal = homeResetSignal,
                             onRefresh = {
                                 viewModel.forceFullCloudSync()
-                                authScope.launch {
-                                    GitHubSmartSyncEngine.checkAndSyncSilently(
-                                        context = context,
-                                        forceManualCheck = false
-                                    )
-                                }
                             },
                             onSubPageActiveChange = { active ->
                                 isHomeSubPageActive = active

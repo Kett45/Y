@@ -258,29 +258,21 @@ object GitHubSmartSyncEngine {
     }
 
     /**
-     * Determines whether the remote manifest represents a newer or modified APK binary compared to
-     * what is currently installed on the device (checks both `versionCode` AND `apkSha256`).
+     * Determines whether the remote manifest represents a newer APK version compared to
+     * what is currently installed on the device (`remoteManifest.versionCode > installedVersionCode`).
+     * Never triggers a duplicate download when the installed versionCode is already equal or newer.
      */
     internal fun hasNewerOrModifiedApkBinary(
         installedVersionCode: Int,
-        installedApkSha256: String,
-        lastSyncedApkSha256: String,
+        @Suppress("UNUSED_PARAMETER") installedApkSha256: String,
+        @Suppress("UNUSED_PARAMETER") lastSyncedApkSha256: String,
         remoteManifest: GitHubVersionManifest
     ): Boolean {
-        if (remoteManifest.versionCode > installedVersionCode) {
-            return true
-        }
-        if (remoteManifest.versionCode == installedVersionCode && remoteManifest.apkSha256.length >= 16) {
-            val remoteHash = remoteManifest.apkSha256.trim()
-            if (installedApkSha256.isNotBlank()) {
-                return !installedApkSha256.equals(remoteHash, ignoreCase = true)
-            }
-            if (lastSyncedApkSha256.isNotBlank()) {
-                return !lastSyncedApkSha256.equals(remoteHash, ignoreCase = true)
-            }
-        }
-        return false
+        return remoteManifest.versionCode > installedVersionCode
     }
+
+    @Volatile
+    private var isCheckOrDownloadActive: Boolean = false
 
     private val _syncState = MutableStateFlow(GitHubSyncUiState())
     val syncState: StateFlow<GitHubSyncUiState> = _syncState.asStateFlow()
@@ -293,24 +285,16 @@ object GitHubSmartSyncEngine {
      */
     fun evaluateSyncStrategy(
         installedBinaryVersionCode: Int,
-        lastSyncedDeltaVersionCode: Int,
+        @Suppress("UNUSED_PARAMETER") lastSyncedDeltaVersionCode: Int,
         lastSyncedCommitSha: String,
         remoteManifest: GitHubVersionManifest,
-        installedApkSha256: String = "",
-        lastSyncedApkSha256: String = ""
+        @Suppress("UNUSED_PARAMETER") installedApkSha256: String = "",
+        @Suppress("UNUSED_PARAMETER") lastSyncedApkSha256: String = ""
     ): GitHubSyncDecision {
         val binaryGap = (remoteManifest.versionCode - installedBinaryVersionCode).coerceAtLeast(0)
         val hasBinaryVersionUpgrade = remoteManifest.versionCode > installedBinaryVersionCode
 
-        val remoteHash = remoteManifest.apkSha256.trim()
-        val effectiveBaselineSha = installedApkSha256.ifBlank { lastSyncedApkSha256 }
-        val apkSha256Mismatch = remoteManifest.versionCode >= installedBinaryVersionCode &&
-            remoteHash.length >= 16 &&
-            effectiveBaselineSha.isNotBlank() &&
-            !effectiveBaselineSha.equals(remoteHash, ignoreCase = true)
-
         val isSameVersionAndCommit = !hasBinaryVersionUpgrade &&
-            !apkSha256Mismatch &&
             remoteManifest.versionCode <= installedBinaryVersionCode &&
             (remoteManifest.commitSha.isBlank() ||
                 remoteManifest.commitSha == "latest" ||
@@ -318,17 +302,17 @@ object GitHubSmartSyncEngine {
 
         val exceedsMaxDeltaGap = binaryGap > remoteManifest.maxDeltaGap.coerceAtLeast(1)
         val belowMinBaseVersion = installedBinaryVersionCode < remoteManifest.minDeltaBaseVersionCode
-        val forceFull = hasBinaryVersionUpgrade || apkSha256Mismatch
+        val forceFull = hasBinaryVersionUpgrade
 
         if (exceedsMaxDeltaGap || belowMinBaseVersion || forceFull) {
             val reason = when {
-                forceFull -> "يتوفر تحديث جديد للتطبيق (${remoteManifest.versionName}) على GitHub؛ جاري التنزيل والتثبيت المباشر"
-                exceedsMaxDeltaGap -> "الفارق بين نسختك الحالية وأحدث إصدار كبير ($binaryGap إصدارات)؛ جاري تنزيل الحزمة المحدّثة"
-                else -> "نسختك الحالية أقدم من الحد الأدنى للتحديث الجزئي؛ جاري تنزيل أحدث حزمة كاملة"
+                forceFull -> "يتوفر تحديث جديد للتطبيق (v${remoteManifest.versionName}) على GitHub جاهز للتنزيل والتثبيت"
+                exceedsMaxDeltaGap -> "الفارق بين نسختك الحالية وأحدث إصدار كبير ($binaryGap إصدارات)؛ يتوفر تحديث كامل"
+                else -> "نسختك الحالية أقدم من الحد الأدنى للتحديث الجزئي؛ يتوفر تحديث كامل"
             }
             return GitHubSyncDecision.FullPackageUpgradeRequired(
                 manifest = remoteManifest,
-                versionGap = binaryGap.coerceAtLeast(if (apkSha256Mismatch) 1 else 0),
+                versionGap = binaryGap,
                 reasonArabic = reason
             )
         }
@@ -526,8 +510,15 @@ object GitHubSmartSyncEngine {
             .apply()
 
         val apkFile = getLocalApkUpdateFile(appCtx)
-        val installedSha = prefs.getString(KEY_INSTALLED_APK_SHA256, "").orEmpty()
-        val hasApkFileOnDisk = apkFile.exists() && apkFile.length() > 100_000L
+        val cachedApkVersionCode = getApkArchiveVersionCode(appCtx, apkFile)
+        val hasNewerApkFileOnDisk = apkFile.exists() &&
+            apkFile.length() > 500_000L &&
+            cachedApkVersionCode > BuildConfig.VERSION_CODE
+
+        // If the cached APK on disk is already installed (or older), delete it immediately so it never re-prompts
+        if (apkFile.exists() && !hasNewerApkFileOnDisk) {
+            runCatching { apkFile.delete() }
+        }
 
         _syncState.value = _syncState.value.copy(
             repositorySlug = FIXED_GITHUB_REPO,
@@ -540,18 +531,8 @@ object GitHubSmartSyncEngine {
             lastSyncSummaryArabic = cachedSummary,
             latestDirectApkUrl = singleCleanUrl,
             backupApkUrl = singleCleanUrl,
-            downloadedApkReady = hasApkFileOnDisk
+            downloadedApkReady = hasNewerApkFileOnDisk
         )
-
-        if (hasApkFileOnDisk && installedSha.isNotBlank()) {
-            downloadScope.launch {
-                val cachedApkFileSha = computeFileSha256(apkFile)
-                if (cachedApkFileSha.equals(installedSha, ignoreCase = true)) {
-                    runCatching { apkFile.delete() }
-                    _syncState.value = _syncState.value.copy(downloadedApkReady = false)
-                }
-            }
-        }
     }
 
     private fun getLocalApkUpdateFile(context: Context): File {
@@ -560,22 +541,41 @@ object GitHubSmartSyncEngine {
     }
 
     /**
+     * Reads the `versionCode` directly from an APK file on disk using [android.content.pm.PackageManager].
+     * Returns -1 if the file does not exist or is not a valid APK for this package.
+     */
+    private fun getApkArchiveVersionCode(context: Context, file: File): Int {
+        if (!file.exists() || !file.isFile || file.length() < 500_000L) return -1
+        return runCatching {
+            val pm = context.applicationContext.packageManager
+            @Suppress("DEPRECATION")
+            val archiveInfo = pm.getPackageArchiveInfo(file.absolutePath, 0) ?: return -1
+            if (archiveInfo.packageName != context.applicationContext.packageName) return -1
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archiveInfo.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                archiveInfo.versionCode
+            }
+        }.getOrDefault(-1)
+    }
+
+    /**
      * Unified smart action for the single update button in Settings:
-     * - If a verified newer APK is already downloaded and ready, opens the native installer immediately.
-     * - Otherwise checks GitHub first (`versionCode` + `apkSha256`):
-     *   • If a newer version or modified APK exists -> downloads and installs automatically.
+     * - If a verified newer APK is already downloaded and ready, opens the native installer immediately without redownloading.
+     * - Otherwise checks GitHub first (`versionCode` > installed):
+     *   • If a newer version exists -> downloads once and installs.
      *   • If already on the latest version -> confirms to the user that the app is up to date without downloading.
      */
     fun triggerSmartUpdateCheckOrInstall(context: Context) {
-        if (_syncState.value.isCheckingInBackground || _syncState.value.isDownloadingApk) return
+        if (_syncState.value.isCheckingInBackground || _syncState.value.isDownloadingApk || isCheckOrDownloadActive) return
         extractActivity(context)?.let { attachActivity(it) }
         val appContext = context.applicationContext
         downloadScope.launch {
             val apkFile = getLocalApkUpdateFile(appContext)
-            if (_syncState.value.downloadedApkReady &&
-                _syncState.value.majorUpdatePrompt != null &&
-                isValidApkFile(appContext, apkFile)
-            ) {
+            val cachedVer = getApkArchiveVersionCode(appContext, apkFile)
+            if (cachedVer > BuildConfig.VERSION_CODE && isValidApkFile(appContext, apkFile)) {
+                _syncState.value = _syncState.value.copy(downloadedApkReady = true)
                 val launched = withContext(Dispatchers.Main) {
                     installDownloadedApk(resolveLaunchContext(context))
                 }
@@ -586,37 +586,33 @@ object GitHubSmartSyncEngine {
     }
 
     /**
-     * Forces a fresh download of the latest APK from GitHub (clearing any cached APK file)
-     * and immediately launches the Android Package Installer once verified.
+     * Downloads the latest APK from GitHub ONLY if a newer version exists (or opens the cached installer if already downloaded).
+     * Never redownloads the same version if already installed.
      */
     fun forceDownloadAndInstallLatestApk(context: Context) {
-        if (_syncState.value.isDownloadingApk) return
+        if (_syncState.value.isCheckingInBackground || _syncState.value.isDownloadingApk || isCheckOrDownloadActive) return
         extractActivity(context)?.let { attachActivity(it) }
-        val appContext = context.applicationContext
         downloadScope.launch {
-            runCatching { getLocalApkUpdateFile(appContext).delete() }
-            _syncState.value = _syncState.value.copy(
-                downloadedApkReady = false,
-                downloadErrorArabic = null,
-                isUpToDateConfirmed = false,
-                lastSyncSummaryArabic = "جاري تنزيل أحدث نسخة من GitHub..."
-            )
-            downloadAndInstallLatestApk(context, autoLaunchInstaller = true)
+            checkAndSyncSilently(context, forceManualCheck = true)
         }
     }
 
     /**
-     * Performs a background check against the GitHub repository:
-     * - Checks BOTH `manifest.versionCode` AND `manifest.apkSha256` against the installed binary.
-     * - Whenever a newer version or modified APK fingerprint exists on GitHub,
-     *   automatically downloads the updated APK (bypassing cache) and opens the Android Package Installer!
+     * Performs a check against the GitHub repository:
+     * - Compares `manifest.versionCode > BuildConfig.VERSION_CODE`.
+     * - When `forceManualCheck == false` (background check on startup): NEVER auto-downloads the APK;
+     *   only shows the non-intrusive top update notification pill if a newer versionCode exists.
+     * - When `forceManualCheck == true` (user explicitly tapped the update button): downloads the newer APK
+     *   ONCE (or reuses the already-downloaded file) and opens the Android Package Installer.
      */
     suspend fun checkAndSyncSilently(
         context: Context,
         forceManualCheck: Boolean = false
     ) = withContext(Dispatchers.IO) {
+        if (isCheckOrDownloadActive || _syncState.value.isDownloadingApk) return@withContext
+        isCheckOrDownloadActive = true
         val appContext = context.applicationContext
-        initializeFromLocalCache(appContext)
+        initializeFromLocalCacheInternal(appContext)
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
         _syncState.value = _syncState.value.copy(
@@ -649,17 +645,15 @@ object GitHubSmartSyncEngine {
             val currentSyncedCode = prefs.getInt(KEY_SYNCED_VERSION_CODE, BuildConfig.VERSION_CODE)
                 .coerceAtLeast(BuildConfig.VERSION_CODE)
             val currentSyncedSha = prefs.getString(KEY_SYNCED_COMMIT_SHA, "").orEmpty()
-            var currentSyncedApkSha256 = installedApkSha256.ifBlank {
+            val currentSyncedApkSha256 = installedApkSha256.ifBlank {
                 prefs.getString(KEY_SYNCED_APK_SHA256, "").orEmpty()
             }
 
-            // Record actual installed binary SHA-256 baseline (never confuse downloaded APK with installed APK)
             if (installedApkSha256.isNotBlank()) {
                 prefs.edit().putString(KEY_SYNCED_APK_SHA256, installedApkSha256).apply()
             }
 
             val dismissedMajorVersion = prefs.getInt(KEY_DISMISSED_MAJOR_VERSION, -1)
-            val dismissedApkSha256 = prefs.getString(KEY_DISMISSED_APK_SHA256, "").orEmpty()
 
             val decision = evaluateSyncStrategy(
                 installedBinaryVersionCode = BuildConfig.VERSION_CODE,
@@ -678,10 +672,10 @@ object GitHubSmartSyncEngine {
             )
 
             val cachedApk = getLocalApkUpdateFile(appContext)
+            val cachedApkVersionCode = getApkArchiveVersionCode(appContext, cachedApk)
             val downloadedFileMatchesRemote = hasNewerApkBinary &&
                 isValidApkFile(appContext, cachedApk) &&
-                (manifest.apkSha256.isBlank() ||
-                    computeFileSha256(cachedApk).equals(manifest.apkSha256.trim(), ignoreCase = true))
+                cachedApkVersionCode >= manifest.versionCode
 
             if (!hasNewerApkBinary || (cachedApk.exists() && !downloadedFileMatchesRemote)) {
                 if (cachedApk.exists()) {
@@ -689,29 +683,25 @@ object GitHubSmartSyncEngine {
                 }
             }
 
-            val isDismissed = manifest.versionCode == dismissedMajorVersion &&
-                (manifest.apkSha256.isBlank() || manifest.apkSha256.equals(dismissedApkSha256, ignoreCase = true))
+            val isDismissed = manifest.versionCode == dismissedMajorVersion
             val shouldPromptBinaryUpgrade = hasNewerApkBinary && (forceManualCheck || !isDismissed)
 
             val singleCleanUrl = defaultDirectApkUrl(FIXED_GITHUB_REPO, manifest.versionName)
 
             when (decision) {
                 is GitHubSyncDecision.UpToDate -> {
-                    val effectiveName = if (manifest.versionCode > BuildConfig.VERSION_CODE) {
-                        manifest.versionName
-                    } else {
-                        BuildConfig.VERSION_NAME
-                    }
+                    val effectiveName = BuildConfig.VERSION_NAME
                     val upToDateMsg = "أنت على أحدث إصدار بالفعل (v$effectiveName) — لا يوجد تحديث جديد للتنزيل"
                     prefs.edit()
+                        .putInt(KEY_SYNCED_VERSION_CODE, BuildConfig.VERSION_CODE)
                         .putString(KEY_SYNCED_VERSION_NAME, effectiveName)
                         .putString(KEY_LATEST_DIRECT_APK_URL, singleCleanUrl)
                         .putString(KEY_BACKUP_APK_URL, singleCleanUrl)
                         .apply {
-                            if (manifest.apkSha256.isNotBlank() && !hasNewerApkBinary) {
+                            if (manifest.apkSha256.isNotBlank()) {
                                 putString(KEY_SYNCED_APK_SHA256, manifest.apkSha256)
                             }
-                            if (forceManualCheck && !hasNewerApkBinary) {
+                            if (forceManualCheck) {
                                 putString(KEY_LAST_SUMMARY, upToDateMsg)
                             }
                         }
@@ -719,33 +709,22 @@ object GitHubSmartSyncEngine {
 
                     _syncState.value = _syncState.value.copy(
                         isCheckingInBackground = false,
+                        effectiveSyncedVersionCode = BuildConfig.VERSION_CODE,
                         effectiveSyncedVersionName = effectiveName,
                         lastSyncedApkSha256 = manifest.apkSha256.ifBlank { currentSyncedApkSha256 },
-                        lastSyncSummaryArabic = if (forceManualCheck && !hasNewerApkBinary) {
+                        lastSyncSummaryArabic = if (forceManualCheck) {
                             upToDateMsg
                         } else {
                             _syncState.value.lastSyncSummaryArabic
                         },
                         latestDirectApkUrl = singleCleanUrl,
                         backupApkUrl = singleCleanUrl,
-                        downloadedApkReady = if (!hasNewerApkBinary) false else _syncState.value.downloadedApkReady,
-                        isUpToDateConfirmed = !hasNewerApkBinary,
-                        majorUpdatePrompt = if (shouldPromptBinaryUpgrade) manifest else null,
-                        majorUpdateReasonArabic = if (shouldPromptBinaryUpgrade) {
-                            manifest.releaseNotesArabic.ifBlank { "يتوفر تحديث جديد (v${manifest.versionName}) جاهز للتثبيت المباشر داخل التطبيق" }
-                        } else {
-                            null
-                        },
-                        silentDeltaBannerMessage = if (forceManualCheck && !hasNewerApkBinary) {
-                            upToDateMsg
-                        } else {
-                            null
-                        }
+                        downloadedApkReady = false,
+                        isUpToDateConfirmed = true,
+                        majorUpdatePrompt = null,
+                        majorUpdateReasonArabic = null,
+                        silentDeltaBannerMessage = if (forceManualCheck) upToDateMsg else null
                     )
-
-                    if (shouldPromptBinaryUpgrade) {
-                        startInAppApkDownloadAndInstall(context, autoLaunchInstaller = true)
-                    }
                 }
 
                 is GitHubSyncDecision.DeltaOnlySync -> {
@@ -754,13 +733,12 @@ object GitHubSmartSyncEngine {
                         ?: fetchTextFromUrl(defaultDeltaPayloadUrl(FIXED_GITHUB_REPO, "master"))
                     val deltaPayload = deltaJson?.let { parseDeltaPayloadJson(it) }
 
-                    val newVersionCode = deltaPayload?.targetVersionCode ?: manifest.versionCode
-                    val newVersionName = deltaPayload?.targetVersionName?.ifBlank { manifest.versionName }
-                        ?: manifest.versionName
+                    val newVersionCode = BuildConfig.VERSION_CODE
+                    val newVersionName = BuildConfig.VERSION_NAME
                     val newSha = deltaPayload?.commitSha?.ifBlank { manifest.commitSha } ?: manifest.commitSha
                     val newApkSha256 = deltaPayload?.apkSha256?.ifBlank { manifest.apkSha256 } ?: manifest.apkSha256
                     val upToDateMsg = "أنت على أحدث إصدار بالفعل (v$newVersionName) — لا يوجد تحديث جديد للتنزيل"
-                    val summary = if (forceManualCheck && !hasNewerApkBinary) {
+                    val summary = if (forceManualCheck) {
                         upToDateMsg
                     } else {
                         deltaPayload?.deltaSummaryArabic?.ifBlank { manifest.releaseNotesArabic }
@@ -775,7 +753,7 @@ object GitHubSmartSyncEngine {
                         .putString(KEY_LATEST_DIRECT_APK_URL, singleCleanUrl)
                         .putString(KEY_BACKUP_APK_URL, singleCleanUrl)
                         .apply {
-                            if (!hasNewerApkBinary && newApkSha256.isNotBlank()) {
+                            if (newApkSha256.isNotBlank()) {
                                 putString(KEY_SYNCED_APK_SHA256, newApkSha256)
                             }
                         }
@@ -786,28 +764,16 @@ object GitHubSmartSyncEngine {
                         effectiveSyncedVersionCode = newVersionCode,
                         effectiveSyncedVersionName = newVersionName,
                         lastSyncedCommitSha = newSha,
-                        lastSyncedApkSha256 = if (!hasNewerApkBinary) newApkSha256 else currentSyncedApkSha256,
+                        lastSyncedApkSha256 = newApkSha256.ifBlank { currentSyncedApkSha256 },
                         lastSyncSummaryArabic = summary,
                         latestDirectApkUrl = singleCleanUrl,
                         backupApkUrl = singleCleanUrl,
-                        downloadedApkReady = if (!hasNewerApkBinary) false else _syncState.value.downloadedApkReady,
-                        isUpToDateConfirmed = !hasNewerApkBinary,
-                        majorUpdatePrompt = if (shouldPromptBinaryUpgrade) manifest else null,
-                        majorUpdateReasonArabic = if (shouldPromptBinaryUpgrade) {
-                            summary.ifBlank { "يتوفر تحديث جديد (v$newVersionName) جاهز للتثبيت المباشر" }
-                        } else {
-                            null
-                        },
-                        silentDeltaBannerMessage = when {
-                            shouldPromptBinaryUpgrade -> "تم اكتشاف تحديث جديد ($newVersionName)؛ جاري تنزيل التحديث داخل التطبيق..."
-                            forceManualCheck && !hasNewerApkBinary -> upToDateMsg
-                            else -> "تم تحديث آخر التطورات ($newVersionName) تلقائياً بالخلفية"
-                        }
+                        downloadedApkReady = false,
+                        isUpToDateConfirmed = true,
+                        majorUpdatePrompt = null,
+                        majorUpdateReasonArabic = null,
+                        silentDeltaBannerMessage = if (forceManualCheck) upToDateMsg else null
                     )
-
-                    if (shouldPromptBinaryUpgrade) {
-                        startInAppApkDownloadAndInstall(context, autoLaunchInstaller = true)
-                    }
                 }
 
                 is GitHubSyncDecision.FullPackageUpgradeRequired -> {
@@ -828,19 +794,24 @@ object GitHubSmartSyncEngine {
                         majorUpdateReasonArabic = if (shouldShowBar) decision.reasonArabic else null
                     )
 
-                    if (shouldShowBar && hasNewerApkBinary) {
+                    // Only download or launch installer when explicitly requested by the user (forceManualCheck == true)!
+                    // Background checks on app startup NEVER auto-download the APK.
+                    if (forceManualCheck && hasNewerApkBinary) {
                         if (downloadedFileMatchesRemote) {
                             withContext(Dispatchers.Main) {
                                 installDownloadedApk(resolveLaunchContext(context))
                             }
                         } else {
-                            startInAppApkDownloadAndInstall(context, autoLaunchInstaller = true)
+                            isCheckOrDownloadActive = false
+                            downloadAndInstallLatestApk(context, autoLaunchInstaller = true)
                         }
                     }
                 }
             }
         } catch (_: Exception) {
             _syncState.value = _syncState.value.copy(isCheckingInBackground = false)
+        } finally {
+            isCheckOrDownloadActive = false
         }
     }
 
@@ -873,7 +844,7 @@ object GitHubSmartSyncEngine {
         context: Context,
         autoLaunchInstaller: Boolean = true
     ) {
-        if (_syncState.value.isDownloadingApk) return
+        if (_syncState.value.isDownloadingApk || isCheckOrDownloadActive) return
         extractActivity(context)?.let { attachActivity(it) }
         downloadScope.launch {
             downloadAndInstallLatestApk(context, autoLaunchInstaller = autoLaunchInstaller)
@@ -907,8 +878,9 @@ object GitHubSmartSyncEngine {
     }
 
     /**
-     * Downloads the APK binary directly inside the app cache directory with live progress updates (0%..100%),
-     * validates APK integrity, records its SHA-256 fingerprint, and launches the native Android Package Installer.
+     * Downloads the APK binary ONCE inside the app cache directory with live progress updates (0%..100%),
+     * validates APK integrity, and launches the native Android Package Installer.
+     * If a valid newer APK is already downloaded on disk, reuses it immediately without redownloading.
      */
     suspend fun downloadAndInstallLatestApk(
         context: Context,
@@ -918,9 +890,30 @@ object GitHubSmartSyncEngine {
         extractActivity(context)?.let { attachActivity(it) }
         val appContext = context.applicationContext
         val state = _syncState.value
+        val targetFile = getLocalApkUpdateFile(appContext)
 
-        val expectedApkSha256 = state.majorUpdatePrompt?.apkSha256?.trim().orEmpty()
-        val installedApkSha256 = getOrComputeInstalledApkSha256(appContext)
+        // Reuse existing valid downloaded APK if its versionCode is already newer than installed
+        val expectedVersionCode = state.majorUpdatePrompt?.versionCode ?: (BuildConfig.VERSION_CODE + 1)
+        val cachedVersionCode = getApkArchiveVersionCode(appContext, targetFile)
+        if (isValidApkFile(appContext, targetFile) &&
+            cachedVersionCode > BuildConfig.VERSION_CODE &&
+            cachedVersionCode >= expectedVersionCode
+        ) {
+            _syncState.value = _syncState.value.copy(
+                isDownloadingApk = false,
+                downloadProgressPercent = 100,
+                downloadedApkReady = true,
+                downloadErrorArabic = null,
+                lastSyncSummaryArabic = "التحديث جاهز على جهازك؛ جاري فتح شاشة التثبيت..."
+            )
+            if (autoLaunchInstaller) {
+                withContext(Dispatchers.Main) {
+                    installDownloadedApk(resolveLaunchContext(context))
+                }
+            }
+            return@withContext true
+        }
+
         val candidateUrls = listOf(
             state.latestDirectApkUrl.ifBlank { defaultDirectApkUrl() },
             "https://raw.githubusercontent.com/$FIXED_GITHUB_REPO/main/releases/kAM-Lite.apk",
@@ -933,48 +926,44 @@ object GitHubSmartSyncEngine {
             downloadErrorArabic = null
         )
 
-        val targetFile = getLocalApkUpdateFile(appContext)
         val tempFile = File(targetFile.parentFile, "$APK_UPDATE_FILENAME.tmp")
 
         var downloadedSuccess = false
-        var fallbackValidFileReady = false
         for (urlStr in candidateUrls) {
             if (tempFile.exists()) runCatching { tempFile.delete() }
             if (downloadApkFromCandidateUrl(urlStr, tempFile)) {
-                if (isValidApkFile(appContext, tempFile)) {
-                    val candidateSha = computeFileSha256(tempFile)
-                    val matchesExpected = expectedApkSha256.length >= 16 &&
-                        candidateSha.equals(expectedApkSha256, ignoreCase = true)
-                    val isSameAsAlreadyInstalled = installedApkSha256.length >= 16 &&
-                        candidateSha.equals(installedApkSha256, ignoreCase = true)
-
-                    if (matchesExpected || expectedApkSha256.length < 16) {
-                        if (targetFile.exists()) targetFile.delete()
-                        val renamed = tempFile.renameTo(targetFile)
-                        if (!renamed) {
-                            tempFile.copyTo(targetFile, overwrite = true)
-                            tempFile.delete()
-                        }
-                        downloadedSuccess = true
-                        break
-                    } else if (!isSameAsAlreadyInstalled && !fallbackValidFileReady) {
-                        if (targetFile.exists()) targetFile.delete()
-                        val renamed = tempFile.renameTo(targetFile)
-                        if (!renamed) {
-                            tempFile.copyTo(targetFile, overwrite = true)
-                            tempFile.delete()
-                        }
-                        fallbackValidFileReady = true
-                    } else {
-                        runCatching { tempFile.delete() }
+                val downloadedArchiveVer = getApkArchiveVersionCode(appContext, tempFile)
+                if (isValidApkFile(appContext, tempFile) && downloadedArchiveVer > BuildConfig.VERSION_CODE) {
+                    if (targetFile.exists()) targetFile.delete()
+                    val renamed = tempFile.renameTo(targetFile)
+                    if (!renamed) {
+                        tempFile.copyTo(targetFile, overwrite = true)
+                        tempFile.delete()
                     }
+                    downloadedSuccess = true
+                    // Stop immediately after the first valid download so we NEVER download multiple times!
+                    break
+                } else if (isValidApkFile(appContext, tempFile) && downloadedArchiveVer == BuildConfig.VERSION_CODE) {
+                    // The remote APK is the exact same version already installed on this device -> do not install or try other URLs!
+                    runCatching { tempFile.delete() }
+                    runCatching { targetFile.delete() }
+                    val upToDateMsg = "أنت على أحدث إصدار بالفعل (v${BuildConfig.VERSION_NAME}) — لا يوجد تحديث جديد للتنزيل"
+                    _syncState.value = _syncState.value.copy(
+                        isDownloadingApk = false,
+                        downloadProgressPercent = 0,
+                        downloadedApkReady = false,
+                        isUpToDateConfirmed = true,
+                        majorUpdatePrompt = null,
+                        majorUpdateReasonArabic = null,
+                        downloadErrorArabic = null,
+                        lastSyncSummaryArabic = upToDateMsg,
+                        silentDeltaBannerMessage = upToDateMsg
+                    )
+                    return@withContext false
                 } else {
                     runCatching { tempFile.delete() }
                 }
             }
-        }
-        if (!downloadedSuccess && fallbackValidFileReady && isValidApkFile(appContext, targetFile)) {
-            downloadedSuccess = true
         }
 
         if (downloadedSuccess && isValidApkFile(appContext, targetFile)) {

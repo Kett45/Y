@@ -500,7 +500,7 @@ class ExampleUnitTest {
         val cacheBusted = engine.appendHiddenCacheBuster(refreshedDirect, timestampMillis = 1762800000123L)
         assertEquals("https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk?cb=1762800000123", cacheBusted)
 
-        // 6. Dual check (versionCode + apkSha256): detects modified APK even when versionCode is unchanged (6 == 6)
+        // 6. Strict versionCode check: never triggers duplicate downloads when versionCode is already installed (6 == 6)
         val sameVersionModifiedHashManifest = com.example.data.sync.GitHubVersionManifest(
             versionCode = 6,
             versionName = "1.6",
@@ -508,7 +508,7 @@ class ExampleUnitTest {
             commitSha = "998877665544",
             apkSha256 = "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa"
         )
-        assertTrue(
+        assertFalse(
             engine.hasNewerOrModifiedApkBinary(
                 installedVersionCode = 6,
                 installedApkSha256 = "5ab9b8ab54841f9ff32c269e8dc1f64cba091a5dcc1ed3152e08bf35026a5e7f",
@@ -516,11 +516,11 @@ class ExampleUnitTest {
                 remoteManifest = sameVersionModifiedHashManifest
             )
         )
-        assertFalse(
+        assertTrue(
             engine.hasNewerOrModifiedApkBinary(
-                installedVersionCode = 6,
-                installedApkSha256 = "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa",
-                lastSyncedApkSha256 = "99887766554433221100ffeeddccbbaa99887766554433221100ffeeddccbbaa",
+                installedVersionCode = 5,
+                installedApkSha256 = "5ab9b8ab54841f9ff32c269e8dc1f64cba091a5dcc1ed3152e08bf35026a5e7f",
+                lastSyncedApkSha256 = "5ab9b8ab54841f9ff32c269e8dc1f64cba091a5dcc1ed3152e08bf35026a5e7f",
                 remoteManifest = sameVersionModifiedHashManifest
             )
         )

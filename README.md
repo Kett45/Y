@@ -1,19 +1,19 @@
 <div dir="rtl" align="center">
 
-# ⭐ تطبيق نجم الكارت v1.18
+# ⭐ تطبيق نجم الكارت v1.19
 ### نظام إدارة خدمة مدارس الأحد وبلوكات الخدام والأطفال والنقاط والافتقاد
 
 ---
 
 ## 📲 تحميل أحدث نسخة من التطبيق مباشرة للأندرويد (APK)
 
-هذا هو **الرابط المباشر المحدث للإصدار v1.18** لتحميل التطبيق بأحدث التعديلات (يتجاوز الكاش القديم تلقائياً):
+هذا هو **الرابط المباشر المحدث للإصدار v1.19** لتحميل التطبيق بأحدث التعديلات (يتجاوز الكاش القديم تلقائياً):
 
-[![تحميل مباشر وفوري لأحدث نسخة APK v1.18](https://img.shields.io/badge/📲_اضغط_هنا_لتحميل_أحدث_نسخة_v1.18_(APK)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://raw.githubusercontent.com/Kett45/Y/main/releases/kAM-Lite.apk?v=1.18)
+[![تحميل مباشر وفوري لأحدث نسخة APK v1.19](https://img.shields.io/badge/📲_اضغط_هنا_لتحميل_أحدث_نسخة_v1.19_(APK)-10B981?style=for-the-badge&logo=android&logoColor=white)](https://raw.githubusercontent.com/Kett45/Y/main/releases/kAM-Lite.apk?v=1.19)
 
-### 🔗 [https://raw.githubusercontent.com/Kett45/Y/main/releases/kAM-Lite.apk?v=1.18](https://raw.githubusercontent.com/Kett45/Y/main/releases/kAM-Lite.apk?v=1.18)
+### 🔗 [https://raw.githubusercontent.com/Kett45/Y/main/releases/kAM-Lite.apk?v=1.19](https://raw.githubusercontent.com/Kett45/Y/main/releases/kAM-Lite.apk?v=1.19)
 
-#### 🔗 رابط بديل مباشر: [https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk?v=1.18](https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk?v=1.18)
+#### 🔗 رابط بديل مباشر: [https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk?v=1.19](https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk?v=1.19)
 
 ---
 
@@ -21,7 +21,7 @@
 
 <div dir="rtl">
 
-## ✨ أهم تحديثات الإصدار v1.18
+## ✨ أهم تحديثات الإصدار v1.19
 
 - **٤ تبويبات رئيسية منظمة:** (الرئيسية، الافتقاد، الرسائل، الإعدادات) بعد دمج إعدادات المجموعة والدعوات داخل شاشة الإعدادات.
 - **إعادة هيكلة شاشة الإعدادات في صفحات فرعية سريعة:**
