@@ -4,8 +4,8 @@
   "minCompatibleBaseVersion": 17,
   "commitSha": "7b18946a0cfc",
   "apkSha256": "7b18946a0cfc1923317ed3212c873350dea4e67f684643b2761a28ef97c82097",
-  "updatedAt": "2026-12-01T08:29:48Z",
-  "deltaSummaryArabic": "تمت مزامنة أحدث نسخة من تطبيق نجم الكارت v1.20 (7b18946a0cfc)",
+  "updatedAt": "2026-12-01T08:42:19Z",
+  "deltaSummaryArabic": "تمت مزامنة أحدث نسخة من نجم الكارت v1.20 (7b18946a0cfc)",
   "latestApkDirectUrl": "https://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk",
   "changedModules": [
     "settings_restructure_and_subscreens",
