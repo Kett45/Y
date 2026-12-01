@@ -115,7 +115,13 @@ import com.example.data.model.NotificationCategory
 import com.example.data.model.ServantBlock
 import com.example.data.model.ServantMemberProfile
 import com.example.data.model.Student
+import com.example.data.model.CardEvent
+import com.example.data.model.ChildNote
+import com.example.data.model.ChildNoteType
+import com.example.data.model.PhoneNumberFormatHelper
 import com.example.ui.components.ChatImageEditorDialog
+import com.example.ui.components.ChildProfileFullSheet
+import com.example.ui.components.MemorizationNotesSheet
 import com.example.ui.components.ServantAvatarCircle
 import com.example.ui.components.StudentAvatarCircle
 import com.example.ui.components.StudentAvatarImageHelper
@@ -125,6 +131,7 @@ import com.example.ui.theme.KamSemanticColors
 import com.example.ui.theme.LocalKamExtendedColors
 import com.example.ui.viewmodel.ChatUiState
 import com.example.ui.viewmodel.GroupFellowServantItem
+import com.example.ui.viewmodel.KamScreenState
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
@@ -180,7 +187,16 @@ fun MessagesScreen(
     onClearForwardStatus: () -> Unit = {},
     onUpdateGroupAvatar: (String) -> Unit = {},
     onSavePersonalAlias: (String, String) -> Unit = { _, _ -> },
-    onLoadOlderMessages: () -> Unit
+    onLoadOlderMessages: () -> Unit,
+    classroomState: KamScreenState? = null,
+    onUpdateStudent: (Student, String, Int, String, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdateStudentAvatar: (Student, String) -> Unit = { _, _ -> },
+    onDeleteStudent: (Student) -> Unit = {},
+    onUndoCardEvent: (CardEvent) -> Unit = {},
+    onAddChildComment: (Student, String) -> Unit = { _, _ -> },
+    onAddMemorizationNote: (Student, String, Boolean) -> Unit = { _, _, _ -> },
+    onAwardCard: (Student, CardType) -> Unit = { _, _ -> },
+    onDeleteChildNote: (ChildNote) -> Unit = {}
 ) {
     val context = LocalContext.current
     var showNewDmPickerDialog by rememberSaveable { mutableStateOf(false) }
@@ -216,7 +232,16 @@ fun MessagesScreen(
                 onForwardMessage = onForwardMessage,
                 onUpdateGroupAvatar = onUpdateGroupAvatar,
                 onSavePersonalAlias = onSavePersonalAlias,
-                onLoadOlderMessages = onLoadOlderMessages
+                onLoadOlderMessages = onLoadOlderMessages,
+                classroomState = classroomState,
+                onUpdateStudent = onUpdateStudent,
+                onUpdateStudentAvatar = onUpdateStudentAvatar,
+                onDeleteStudent = onDeleteStudent,
+                onUndoCardEvent = onUndoCardEvent,
+                onAddChildComment = onAddChildComment,
+                onAddMemorizationNote = onAddMemorizationNote,
+                onAwardCard = onAwardCard,
+                onDeleteChildNote = onDeleteChildNote
             )
         } else {
             ConversationsListView(
@@ -1229,7 +1254,16 @@ private fun ChatConversationView(
     onForwardMessage: (ChatMessage, ActiveChatRoom) -> Unit,
     onUpdateGroupAvatar: (String) -> Unit,
     onSavePersonalAlias: (String, String) -> Unit,
-    onLoadOlderMessages: () -> Unit
+    onLoadOlderMessages: () -> Unit,
+    classroomState: KamScreenState? = null,
+    onUpdateStudent: (Student, String, Int, String, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onUpdateStudentAvatar: (Student, String) -> Unit = { _, _ -> },
+    onDeleteStudent: (Student) -> Unit = {},
+    onUndoCardEvent: (CardEvent) -> Unit = {},
+    onAddChildComment: (Student, String) -> Unit = { _, _ -> },
+    onAddMemorizationNote: (Student, String, Boolean) -> Unit = { _, _, _ -> },
+    onAwardCard: (Student, CardType) -> Unit = { _, _ -> },
+    onDeleteChildNote: (ChildNote) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1241,6 +1275,9 @@ private fun ChatConversationView(
     var localVoiceError by remember { mutableStateOf<String?>(null) }
     var fullscreenImagePreview by remember { mutableStateOf<Pair<ChatMessage, Bitmap>?>(null) }
     var inspectedAttendanceStudent by remember { mutableStateOf<Pair<Student, String>?>(null) }
+    var studentForFullProfileFromChat by remember { mutableStateOf<Student?>(null) }
+    var studentForPhotoPickerFromChat by remember { mutableStateOf<Student?>(null) }
+    var studentForMemorizationFromChat by remember { mutableStateOf<Student?>(null) }
     var messagePendingForward by remember { mutableStateOf<ChatMessage?>(null) }
     var showGroupAvatarEditor by rememberSaveable { mutableStateOf(false) }
     var showGroupMembersSheet by rememberSaveable { mutableStateOf(false) }
@@ -1917,13 +1954,143 @@ private fun ChatConversationView(
         )
     }
 
-    // Inspected Student Photo from Visual Attendance Report Card
+    // Inspected Student Card from Group Message or Visual Attendance Report Card
     val inspectedPair = inspectedAttendanceStudent
     if (inspectedPair != null) {
+        val liveInspectedStudent = students.firstOrNull { it.id == inspectedPair.first.id } ?: inspectedPair.first
         AttendanceReportedChildPhotoDialog(
-            student = inspectedPair.first,
+            student = liveInspectedStudent,
+            blocks = blocks,
+            resolvedServantName = { blk ->
+                classroomState?.resolvedServantName(blk.servantId, blk.servantName)
+                    ?: chatState.servantAliases[blk.servantId]?.takeIf { it.isNotBlank() }
+                    ?: blk.servantName
+            },
             note = inspectedPair.second,
+            onOpenFullProfile = {
+                val target = liveInspectedStudent
+                inspectedAttendanceStudent = null
+                studentForFullProfileFromChat = target
+            },
             onDismiss = { inspectedAttendanceStudent = null }
+        )
+    }
+
+    studentForFullProfileFromChat?.let { initialStu ->
+        val targetStudent = students.firstOrNull { it.id == initialStu.id } ?: initialStu
+        val clsState = classroomState
+        val canUndoEvents = (clsState?.isAdmin == true) || (clsState?.group?.allowServantUndo == true)
+        val monthKey = clsState?.selectedMonthKey ?: "الشهر الحالي"
+        val monthPoints = clsState?.pointsForStudentInSelectedMonth(targetStudent.id) ?: 0L
+        val studentEvents = clsState?.eventsForStudent(targetStudent.id).orEmpty()
+        val studentComments = clsState?.notesForStudent(targetStudent.id, ChildNoteType.COMMENT).orEmpty()
+        val studentRank = remember(clsState?.selectedMonthKey, students.size, clsState?.cardEvents?.size) {
+            clsState?.computeClassLeaderboardEntries(selectedMonths = setOf(clsState.selectedMonthKey))
+                ?.firstOrNull { it.student.id == targetStudent.id }?.rank
+        }
+        ChildProfileFullSheet(
+            student = targetStudent,
+            blocks = blocks,
+            resolvedServantName = { blk ->
+                clsState?.resolvedServantName(blk.servantId, blk.servantName)
+                    ?: chatState.servantAliases[blk.servantId]?.takeIf { it.isNotBlank() }
+                    ?: blk.servantName
+            },
+            monthKey = monthKey,
+            monthPoints = monthPoints,
+            leaderboardRank = studentRank,
+            totalStudentsCount = students.size,
+            events = studentEvents,
+            comments = studentComments,
+            isAdmin = clsState?.isAdmin == true,
+            currentUserId = currentUserId,
+            canServantUndoOwnEvents = canUndoEvents,
+            lockStudentTransfer = clsState?.group?.lockStudentTransfer == true,
+            onDismiss = { studentForFullProfileFromChat = null },
+            onSaveEdits = { newName, newNumber, newBlockId, newPhoneNumber, newWhatsappNumber, newPersonalNote, newWearingTunic ->
+                onUpdateStudent(
+                    targetStudent,
+                    newName,
+                    newNumber,
+                    newBlockId,
+                    newPhoneNumber,
+                    newWhatsappNumber,
+                    newPersonalNote,
+                    newWearingTunic
+                )
+            },
+            onDeleteStudent = {
+                onDeleteStudent(targetStudent)
+                studentForFullProfileFromChat = null
+            },
+            onUndoCardEvent = onUndoCardEvent,
+            onOpenPhotoPickerDialog = {
+                studentForPhotoPickerFromChat = targetStudent
+            },
+            onUpdateStudentAvatar = { updatedAvatar ->
+                onUpdateStudentAvatar(targetStudent, updatedAvatar)
+                studentForFullProfileFromChat = targetStudent.copy(avatarBase64 = updatedAvatar)
+            },
+            onAddChildComment = { text ->
+                onAddChildComment(targetStudent, text)
+            },
+            onDeleteNote = onDeleteChildNote,
+            onOpenMemorizationSheet = {
+                studentForMemorizationFromChat = targetStudent
+            }
+        )
+    }
+
+    studentForPhotoPickerFromChat?.let { initialStu ->
+        val targetStudent = students.firstOrNull { it.id == initialStu.id } ?: initialStu
+        val ownerBlock = blocks.firstOrNull { it.id == targetStudent.blockId }
+        val blockAccent = if (ownerBlock != null) {
+            KamSemanticColors.blockColor(ownerBlock.colorHex)
+        } else {
+            KamSemanticColors.unassignedBlock
+        }
+        StudentPhotoPickerDialog(
+            student = targetStudent,
+            blockAccent = blockAccent,
+            isAdmin = classroomState?.isAdmin == true,
+            onDismiss = { studentForPhotoPickerFromChat = null },
+            onSaveAvatarBase64 = { newBase64 ->
+                onUpdateStudentAvatar(targetStudent, newBase64)
+            }
+        )
+    }
+
+    studentForMemorizationFromChat?.let { initialStu ->
+        val targetStudent = students.firstOrNull { it.id == initialStu.id } ?: initialStu
+        val ownerBlock = blocks.firstOrNull { it.id == targetStudent.blockId }
+        val blockAccent = if (ownerBlock != null) {
+            KamSemanticColors.blockColor(ownerBlock.colorHex)
+        } else {
+            KamSemanticColors.unassignedBlock
+        }
+        val clsState = classroomState
+        val activeWeekKey = clsState?.selectedWeekKey?.takeIf { it.isNotBlank() } ?: clsState?.currentWeekKey.orEmpty()
+        val alreadyHasMemCard = clsState?.effectiveAllCardEvents?.any {
+            it.studentId == targetStudent.id &&
+                it.cardType == CardType.MEMORIZATION.id &&
+                it.weekKey == activeWeekKey
+        } == true
+        MemorizationNotesSheet(
+            student = targetStudent,
+            blockName = clsState?.blockNameForStudent(targetStudent) ?: "بدون بلوك",
+            blockAccent = blockAccent,
+            memorizationNotes = clsState?.notesForStudent(targetStudent.id, ChildNoteType.MEMORIZATION).orEmpty(),
+            alreadyHasMemorizationCardThisWeek = alreadyHasMemCard,
+            isAdmin = clsState?.isAdmin == true,
+            currentUserId = currentUserId,
+            onAddMemorizationNote = { text, awardCard ->
+                onAddMemorizationNote(targetStudent, text, awardCard)
+            },
+            onToggleMemorizationCardOnly = {
+                onAwardCard(targetStudent, CardType.MEMORIZATION)
+            },
+            onDeleteNote = onDeleteChildNote,
+            onDismiss = { studentForMemorizationFromChat = null }
         )
     }
 
@@ -3627,6 +3794,7 @@ private fun VisitationReportCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SystemMessageCenteredPill(
     message: ChatMessage,
@@ -3683,7 +3851,7 @@ private fun SystemMessageCenteredPill(
             val effectiveChildName = message.childName.ifBlank { matchedStudent.name.ifBlank { "طفل" } }
             val effectiveBlockName = message.childBlockName.ifBlank { "بدون بلوك" }
 
-            // Rule 3 & Rule 4: Triple-Rule Child Notification Card with Fixed Category Color
+            // Rule 3 & Rule 4: Triple-Rule Child Notification Card with Fixed Category Color (clickable to open Quick Child Contact & Block Card)
             Surface(
                 color = accentColor.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(18.dp),
@@ -3691,6 +3859,8 @@ private fun SystemMessageCenteredPill(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 4.dp, horizontal = 4.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .clickable { onInspectStudentPhoto(matchedStudent, message.displayText) }
                     .testTag("child_notification_card_${message.id}")
             ) {
                 Column(
@@ -3708,16 +3878,18 @@ private fun SystemMessageCenteredPill(
                         )
                     }
 
-                    // Header Row: Category Chip + Block Badge + Forward Icon
+                    // Header Row: Category Chip + Block Badge + Tunic Badge + Forward Icon
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.weight(1f)
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 4.dp)
                         ) {
                             Surface(
                                 color = accentColor,
@@ -3781,7 +3953,9 @@ private fun SystemMessageCenteredPill(
 
                     // Mandatory Triple Row: Child Avatar + Child Name + Details
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onInspectStudentPhoto(matchedStudent, message.displayText) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -4643,14 +4817,62 @@ private fun AttendanceReportBottomSummaryFooter(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AttendanceReportedChildPhotoDialog(
     student: Student,
+    blocks: List<ServantBlock> = emptyList(),
+    resolvedServantName: (ServantBlock) -> String = { it.servantName },
     note: String,
+    onOpenFullProfile: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val extColors = LocalKamExtendedColors.current
+    val ownerBlock = blocks.firstOrNull { it.id == student.blockId }
+    val blockAccent = if (ownerBlock != null) {
+        KamSemanticColors.blockColor(ownerBlock.colorHex)
+    } else {
+        KamSemanticColors.unassignedBlock
+    }
+    val blockLabel = ownerBlock?.let { "بلوك ${resolvedServantName(it)}" } ?: "بدون بلوك"
+
+    fun launchDirectCall(rawPhone: String) {
+        val clean = PhoneNumberFormatHelper.normalizeDigits(rawPhone).trim()
+        if (clean.isBlank()) return
+        runCatching {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_DIAL,
+                Uri.parse("tel:$clean")
+            ).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            Toast.makeText(context, "تعذر فتح تطبيق الاتصال", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun launchWhatsAppChat(rawWhatsapp: String) {
+        val formatted = PhoneNumberFormatHelper.toInternationalPhone(rawWhatsapp)
+        val digits = PhoneNumberFormatHelper.toWhatsAppDigits(
+            formatted.ifBlank { rawWhatsapp }
+        )
+        if (digits.isBlank()) return
+        runCatching {
+            val intent = android.content.Intent(
+                android.content.Intent.ACTION_VIEW,
+                Uri.parse("https://wa.me/$digits")
+            ).apply {
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            Toast.makeText(context, "تعذر فتح تطبيق واتساب", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     var packedAvatar by remember(student.id, student.effectiveAvatarKey) {
         mutableStateOf(
             student.avatarBase64.ifBlank {
@@ -4685,25 +4907,61 @@ private fun AttendanceReportedChildPhotoDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("chat_child_quick_profile_dialog"),
         title = {
-            Text(
-                text = if (student.studentNumber > 0L) "#${student.studentNumber} — ${student.name}" else student.name,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.ExtraBold
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = if (student.studentNumber > 0L) "#${student.studentNumber} — ${student.name}" else student.name,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Surface(
+                        color = blockAccent.copy(alpha = 0.22f),
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, blockAccent),
+                        modifier = Modifier.testTag("chat_child_quick_block_badge")
+                    ) {
+                        Text(
+                            text = blockLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (student.wearingTunic) {
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, Color(0xFFD97706))
+                        ) {
+                            Text(
+                                text = "🥼 لابس تونية",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = Color(0xFFD97706),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+            }
         },
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val extColors = LocalKamExtendedColors.current
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 200.dp, max = 300.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .heightIn(min = 140.dp, max = 210.dp)
+                        .clip(RoundedCornerShape(14.dp))
                         .background(KamBackgroundDark),
                     contentAlignment = Alignment.Center
                 ) {
@@ -4724,19 +4982,163 @@ private fun AttendanceReportedChildPhotoDialog(
                         )
                     }
                 }
+
+                // Direct Phone Call Row + Direct Action Button
+                val hasPhone = student.phoneNumber.isNotBlank()
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (hasPhone) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasPhone) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else extColors.hairline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (hasPhone) {
+                                launchDirectCall(student.phoneNumber)
+                            } else {
+                                onOpenFullProfile()
+                            }
+                        }
+                        .testTag("chat_child_quick_call_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "📞 رقم الاتصال",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = student.phoneNumber.ifBlank { "غير مسجل — اضغط لإضافته" },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (hasPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            color = if (hasPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (hasPhone) "📞 اتصال" else "+ إضافة",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (hasPhone) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Direct WhatsApp Row + Direct Action Button
+                val effectiveWhatsapp = student.whatsappNumber.ifBlank { student.phoneNumber }
+                val hasWhatsapp = effectiveWhatsapp.isNotBlank()
+                val whatsappGreen = extColors.onlineGreen
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (hasWhatsapp) {
+                        whatsappGreen.copy(alpha = 0.12f)
+                    } else {
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                    },
+                    border = BorderStroke(
+                        1.dp,
+                        if (hasWhatsapp) whatsappGreen.copy(alpha = 0.5f) else extColors.hairline
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            if (hasWhatsapp) {
+                                launchWhatsAppChat(effectiveWhatsapp)
+                            } else {
+                                onOpenFullProfile()
+                            }
+                        }
+                        .testTag("chat_child_quick_whatsapp_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "💬 رقم الواتساب",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = when {
+                                    student.whatsappNumber.isNotBlank() -> student.whatsappNumber
+                                    student.phoneNumber.isNotBlank() -> "${student.phoneNumber} (نفس الهاتف)"
+                                    else -> "غير مسجل — اضغط لإضافته"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (hasWhatsapp) whatsappGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Surface(
+                            color = if (hasWhatsapp) whatsappGreen else MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = if (hasWhatsapp) "💬 واتساب" else "+ إضافة",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = if (hasWhatsapp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+
                 if (note.isNotBlank()) {
                     Text(
-                        text = "ملاحظة: $note",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = extColors.offlineAmber
+                        text = "الرسالة: $note",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = extColors.offlineAmber,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+
+                Button(
+                    onClick = onOpenFullProfile,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 42.dp)
+                        .testTag("chat_open_full_child_profile_button")
+                ) {
+                    Text("👤 فتح البروفايل الكامل للطفل", fontWeight = FontWeight.ExtraBold)
+                }
+
                 if (packedAvatar.isNotBlank()) {
                     val mainEntry = remember(packedAvatar) {
                         StudentAvatarImageHelper.extractMainPhotoBase64(packedAvatar)
                     }
-                    Button(
+                    OutlinedButton(
                         onClick = {
                             scope.launch {
                                 val res = withContext(Dispatchers.IO) {
@@ -4757,17 +5159,13 @@ private fun AttendanceReportedChildPhotoDialog(
                                 }
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
+                            .heightIn(min = 38.dp)
                     ) {
-                        Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("حفظ صورة الطفل على الجهاز", fontWeight = FontWeight.Bold)
+                        Text("حفظ صورة الطفل على الجهاز", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             }

@@ -752,7 +752,16 @@ fun AuthenticatedKamApp(
                             onClearForwardStatus = chatViewModel::clearForwardStatus,
                             onUpdateGroupAvatar = viewModel::updateGroupAvatar,
                             onSavePersonalAlias = viewModel::savePersonalServantAlias,
-                            onLoadOlderMessages = chatViewModel::loadOlderMessages
+                            onLoadOlderMessages = chatViewModel::loadOlderMessages,
+                            classroomState = tabState,
+                            onUpdateStudent = viewModel::updateStudentDetails,
+                            onUpdateStudentAvatar = viewModel::updateStudentAvatar,
+                            onDeleteStudent = viewModel::deleteStudent,
+                            onUndoCardEvent = viewModel::undoCardEvent,
+                            onAddChildComment = viewModel::addChildComment,
+                            onAddMemorizationNote = viewModel::addMemorizationNote,
+                            onAwardCard = viewModel::awardCardToStudent,
+                            onDeleteChildNote = viewModel::deleteChildNote
                         )
                     }
 

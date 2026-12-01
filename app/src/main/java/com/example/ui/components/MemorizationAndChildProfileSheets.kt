@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -520,117 +521,100 @@ fun ChildProfileFullSheet(
                 .fillMaxHeight(0.92f)
                 .testTag("child_profile_full_sheet")
         ) {
+            val profileListState = rememberLazyListState()
+            LaunchedEffect(isEditing) {
+                if (isEditing) {
+                    profileListState.scrollToItem(0)
+                }
+            }
+
+            fun saveCurrentStudentEdits() {
+                val cleanName = editedName.trim()
+                if (cleanName.isNotEmpty()) {
+                    val num = (editedNumber.toIntOrNull() ?: student.studentNumber.toInt())
+                        .coerceIn(1, 2000)
+                    onSaveEdits(
+                        cleanName,
+                        num,
+                        editedBlockId,
+                        editedPhoneNumber.trim(),
+                        editedWhatsappNumber.trim(),
+                        editedPersonalNote.trim(),
+                        editedWearingTunic
+                    )
+                    isEditing = false
+                }
+            }
+
+            fun cancelCurrentStudentEdits() {
+                editedName = student.name
+                editedNumber = student.studentNumber.toString()
+                editedBlockId = student.blockId
+                editedPhoneNumber = student.phoneNumber
+                editedWhatsappNumber = student.whatsappNumber
+                editedPersonalNote = student.personalNote
+                editedWearingTunic = student.wearingTunic
+                isEditing = false
+            }
+
             Column(modifier = Modifier.fillMaxSize()) {
-                // 1. Compact Header: Photo (46.dp) + Name + #Number + Block Badge + Tunic Badge + Compact Action Icons
-                Row(
+                // 1. Spacious Scale-Safe 2-Line Header:
+                // Line 1: Photo (46.dp, taps to change photo from inside profile) + Full Student Name (never squeezed) + Close button
+                // Line 2: #Number + Block Badge + Tunic Badge on the right, Edit & Delete pills on the left
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(blockAccent.copy(alpha = 0.14f))
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        StudentAvatarCircle(
-                            student = student,
-                            blockAccent = blockAccent,
-                            size = 46.dp,
-                            onClick = onOpenPhotoPickerDialog,
-                            testTag = "details_dialog_student_avatar_${student.id}",
-                            blockLabel = blockLabel
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = student.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(2.dp))
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(contentAlignment = Alignment.BottomEnd) {
+                                StudentAvatarCircle(
+                                    student = student,
+                                    blockAccent = blockAccent,
+                                    size = 46.dp,
+                                    onClick = onOpenPhotoPickerDialog,
+                                    testTag = "details_dialog_student_avatar_${student.id}",
+                                    blockLabel = blockLabel
+                                )
                                 Surface(
-                                    color = MaterialTheme.colorScheme.primaryContainer,
-                                    shape = RoundedCornerShape(6.dp)
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.surface),
+                                    modifier = Modifier.size(17.dp)
                                 ) {
-                                    Text(
-                                        text = "#${student.studentNumber}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                Surface(
-                                    color = blockAccent.copy(alpha = 0.22f),
-                                    shape = RoundedCornerShape(6.dp),
-                                    border = BorderStroke(1.dp, blockAccent)
-                                ) {
-                                    Text(
-                                        text = blockLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                                if (student.wearingTunic) {
-                                    Surface(
-                                        color = Color.White,
-                                        shape = RoundedCornerShape(6.dp),
-                                        border = BorderStroke(1.dp, tunicGoldColor)
-                                    ) {
+                                    Box(contentAlignment = Alignment.Center) {
                                         Text(
-                                            text = "🥼 لابس تونية",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = tunicGoldColor,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            text = "📷",
+                                            style = MaterialTheme.typography.labelSmall
                                         )
                                     }
                                 }
                             }
-                        }
-                    }
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(
-                            onClick = { isEditing = !isEditing },
-                            modifier = Modifier
-                                .size(36.dp)
-                                .testTag("toggle_edit_student_profile_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "تعديل بيانات الطفل",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
+                            Text(
+                                text = student.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                         }
-                        if (isAdmin) {
-                            IconButton(
-                                onClick = { showDeleteConfirm = true },
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .testTag("admin_delete_student_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Delete,
-                                    contentDescription = "حذف الطفل",
-                                    tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
+
                         IconButton(
                             onClick = onDismiss,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(34.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Default.Close,
@@ -639,16 +623,363 @@ fun ChildProfileFullSheet(
                             )
                         }
                     }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 6.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shape = RoundedCornerShape(6.dp)
+                            ) {
+                                Text(
+                                    text = "#${student.studentNumber}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            Surface(
+                                color = blockAccent.copy(alpha = 0.22f),
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, blockAccent)
+                            ) {
+                                Text(
+                                    text = blockLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                            if (student.wearingTunic) {
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(6.dp),
+                                    border = BorderStroke(1.dp, tunicGoldColor)
+                                ) {
+                                    Text(
+                                        text = "🥼 لابس تونية",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = tunicGoldColor,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isEditing) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                },
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { isEditing = !isEditing }
+                                    .testTag("toggle_edit_student_profile_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Edit,
+                                        contentDescription = "تعديل بيانات الطفل",
+                                        tint = if (isEditing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = if (isEditing) "إغلاق التعديل" else "تعديل",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isEditing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            if (isAdmin) {
+                                IconButton(
+                                    onClick = { showDeleteConfirm = true },
+                                    modifier = Modifier
+                                        .size(32.dp)
+                                        .testTag("admin_delete_student_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = "حذف الطفل",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
                 LazyColumn(
+                    state = profileListState,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth(),
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // 2. TOP SECTION: Phone Number (1-tap Call) + WhatsApp Number (1-tap WhatsApp) + White Tunic Toggle Button
+                    // 2. FULL PROFILE EDITING SECTION AT THE VERY TOP (يظهر فوراً بأعلى البروفايل مع زر الحفظ أمامك بدون أي نزول)
+                    if (isEditing) {
+                        item(key = "edit_section") {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    // Top Header + Save/Cancel Bar immediately visible at top of Edit Card
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "✏️ تعديل بيانات الطفل",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            Button(
+                                                onClick = { saveCurrentStudentEdits() },
+                                                enabled = editedName.trim().isNotEmpty(),
+                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                                                modifier = Modifier
+                                                    .heightIn(min = 34.dp)
+                                                    .testTag("save_student_edits_button")
+                                            ) {
+                                                Text("حفظ التعديلات", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
+                                            }
+                                            OutlinedButton(
+                                                onClick = { cancelCurrentStudentEdits() },
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.heightIn(min = 34.dp)
+                                            ) {
+                                                Text("إلغاء", style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                    }
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = editedName,
+                                            onValueChange = { if (it.length <= 100) editedName = it },
+                                            label = { Text("اسم الطفل") },
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1.85f)
+                                                .testTag("edit_student_name_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = editedNumber,
+                                            onValueChange = { raw ->
+                                                if (canChangePositionOrBlock) {
+                                                    val digits = raw.filter { ch -> ch.isDigit() }.take(4)
+                                                    editedNumber = digits
+                                                }
+                                            },
+                                            enabled = canChangePositionOrBlock,
+                                            readOnly = !canChangePositionOrBlock,
+                                            label = { Text("الرقم #") },
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                            singleLine = true,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("edit_student_number_input")
+                                        )
+                                    }
+
+                                    OutlinedTextField(
+                                        value = editedPhoneNumber,
+                                        onValueChange = { if (it.length <= 32) editedPhoneNumber = it },
+                                        label = { Text("📞 رقم الموبايل (للاتصال المباشر)") },
+                                        placeholder = { Text("مثال: 012XXXXXXXX") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("edit_student_phone_input")
+                                    )
+
+                                    OutlinedTextField(
+                                        value = editedWhatsappNumber,
+                                        onValueChange = { if (it.length <= 32) editedWhatsappNumber = it },
+                                        label = { Text("💬 رقم الواتساب (أو اتركه فارغاً لنفس الرقم)") },
+                                        placeholder = { Text("مثال: 010XXXXXXXX") },
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                        singleLine = true,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("edit_student_whatsapp_input")
+                                    )
+
+                                    OutlinedTextField(
+                                        value = editedPersonalNote,
+                                        onValueChange = { if (it.length <= 500) editedPersonalNote = it },
+                                        label = { Text("📌 ملحوظة الطفل الشخصية") },
+                                        placeholder = { Text("اكتب ملحوظة شخصية ثابتة عن الطفل...") },
+                                        maxLines = 2,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("edit_student_personal_note_input")
+                                    )
+
+                                    // Tunic Switch inside Edit Mode
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, if (editedWearingTunic) tunicGoldColor else extColors.hairline),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 3.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = "🥼 الطفل لابس تونية (جلابية بيضاء)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Switch(
+                                                checked = editedWearingTunic,
+                                                onCheckedChange = { editedWearingTunic = it }
+                                            )
+                                        }
+                                    }
+
+                                    // Block / Group Position Picker (Compact)
+                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                        Text(
+                                            text = "البلوك (مكان الطفل في المجموعات):",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (!canChangePositionOrBlock) {
+                                            Text(
+                                                text = "🔒 نقل الطفل أو تغيير رقمه مقفول حالياً بقرار أمين المجموعة",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.error
+                                            )
+                                        }
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            blocks.forEach { blk ->
+                                                val blkColor = KamSemanticColors.blockColor(blk.colorHex)
+                                                val isPicked = editedBlockId == blk.id
+                                                Surface(
+                                                    shape = RoundedCornerShape(9.dp),
+                                                    color = if (isPicked) blkColor.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surface,
+                                                    border = BorderStroke(
+                                                        width = if (isPicked) 1.5.dp else 1.dp,
+                                                        color = if (isPicked) blkColor else extColors.hairline
+                                                    ),
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(9.dp))
+                                                        .clickable(enabled = canChangePositionOrBlock) { editedBlockId = blk.id }
+                                                        .testTag("edit_student_block_option_${blk.id}")
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                    ) {
+                                                        Box(
+                                                            modifier = Modifier
+                                                                .size(8.dp)
+                                                                .clip(CircleShape)
+                                                                .background(blkColor)
+                                                        )
+                                                        Text(
+                                                            text = "${if (isPicked) "✓ " else ""}${resolvedServantName(blk)}",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = if (isPicked) FontWeight.ExtraBold else FontWeight.Medium,
+                                                            color = if (isPicked) blkColor else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                            val isUnassignedPicked = editedBlockId.isBlank()
+                                            val unassignedColor = KamSemanticColors.unassignedBlock
+                                            Surface(
+                                                shape = RoundedCornerShape(9.dp),
+                                                color = if (isUnassignedPicked) unassignedColor.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surface,
+                                                border = BorderStroke(
+                                                    width = if (isUnassignedPicked) 1.5.dp else 1.dp,
+                                                    color = if (isUnassignedPicked) unassignedColor else extColors.hairline
+                                                ),
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(9.dp))
+                                                    .clickable(enabled = canChangePositionOrBlock) { editedBlockId = "" }
+                                                    .testTag("edit_student_block_option_unassigned")
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(8.dp)
+                                                            .clip(CircleShape)
+                                                            .background(unassignedColor)
+                                                    )
+                                                    Text(
+                                                        text = "${if (isUnassignedPicked) "✓ " else ""}بدون بلوك",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = if (isUnassignedPicked) FontWeight.ExtraBold else FontWeight.Medium,
+                                                        color = if (isUnassignedPicked) unassignedColor else MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 3. TOP CONTACT & TUNIC SECTION: Phone Number (1-tap Call) + WhatsApp Number (1-tap WhatsApp) + White Tunic Toggle Button
                     item(key = "top_contact_and_tunic_section") {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
@@ -948,265 +1279,6 @@ fun ChildProfileFullSheet(
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp)
                                 )
-                            }
-                        }
-                    }
-
-                    // 4. FULL PROFILE EDITING SECTION (تعديل كل بيانات البروفايل: الاسم، الرقم، الهاتف، الواتساب، الملحوظة الشخصية، التونية، والبلوك)
-                    if (isEditing) {
-                        item(key = "edit_section") {
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                shape = RoundedCornerShape(14.dp),
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
-                                ) {
-                                    Text(
-                                        text = "✏️ تعديل بروفايل الطفل بالكامل",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        OutlinedTextField(
-                                            value = editedName,
-                                            onValueChange = { if (it.length <= 100) editedName = it },
-                                            label = { Text("اسم الطفل") },
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .weight(1.8f)
-                                                .testTag("edit_student_name_input")
-                                        )
-                                        OutlinedTextField(
-                                            value = editedNumber,
-                                            onValueChange = { raw ->
-                                                if (canChangePositionOrBlock) {
-                                                    val digits = raw.filter { ch -> ch.isDigit() }.take(4)
-                                                    editedNumber = digits
-                                                }
-                                            },
-                                            enabled = canChangePositionOrBlock,
-                                            readOnly = !canChangePositionOrBlock,
-                                            label = { Text("الرقم #") },
-                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                            singleLine = true,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .testTag("edit_student_number_input")
-                                        )
-                                    }
-
-                                    OutlinedTextField(
-                                        value = editedPhoneNumber,
-                                        onValueChange = { if (it.length <= 32) editedPhoneNumber = it },
-                                        label = { Text("📞 رقم الهاتف (للاتصال المباشر)") },
-                                        placeholder = { Text("مثال: 012XXXXXXXX") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("edit_student_phone_input")
-                                    )
-
-                                    OutlinedTextField(
-                                        value = editedWhatsappNumber,
-                                        onValueChange = { if (it.length <= 32) editedWhatsappNumber = it },
-                                        label = { Text("💬 رقم الواتساب (اتركه فارغاً لاستخدام رقم الهاتف)") },
-                                        placeholder = { Text("مثال: 012XXXXXXXX") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                                        singleLine = true,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("edit_student_whatsapp_input")
-                                    )
-
-                                    OutlinedTextField(
-                                        value = editedPersonalNote,
-                                        onValueChange = { if (it.length <= 500) editedPersonalNote = it },
-                                        label = { Text("📌 ملحوظة الطفل الشخصية (تظهر في أعلى البروفايل)") },
-                                        placeholder = { Text("اكتب ملحوظة شخصية ثابتة عن الطفل...") },
-                                        maxLines = 3,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .testTag("edit_student_personal_note_input")
-                                    )
-
-                                    // Tunic Switch inside Edit Mode
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.surface,
-                                        border = BorderStroke(1.dp, if (editedWearingTunic) tunicGoldColor else extColors.hairline),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 10.dp, vertical = 4.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = "🥼 الطفل لابس تونية (جلابية بيضاء)",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Switch(
-                                                checked = editedWearingTunic,
-                                                onCheckedChange = { editedWearingTunic = it }
-                                            )
-                                        }
-                                    }
-
-                                    // Block / Group Position Picker (Compact)
-                                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        Text(
-                                            text = "البلوك (مكان الطفل في المجموعات):",
-                                            style = MaterialTheme.typography.labelMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        if (!canChangePositionOrBlock) {
-                                            Text(
-                                                text = "🔒 نقل الطفل أو تغيير رقمه مقفول حالياً بقرار أمين المجموعة",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                        FlowRow(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            blocks.forEach { blk ->
-                                                val blkColor = KamSemanticColors.blockColor(blk.colorHex)
-                                                val isPicked = editedBlockId == blk.id
-                                                Surface(
-                                                    shape = RoundedCornerShape(9.dp),
-                                                    color = if (isPicked) blkColor.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surface,
-                                                    border = BorderStroke(
-                                                        width = if (isPicked) 1.5.dp else 1.dp,
-                                                        color = if (isPicked) blkColor else extColors.hairline
-                                                    ),
-                                                    modifier = Modifier
-                                                        .clip(RoundedCornerShape(9.dp))
-                                                        .clickable(enabled = canChangePositionOrBlock) { editedBlockId = blk.id }
-                                                        .testTag("edit_student_block_option_${blk.id}")
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(blkColor)
-                                                        )
-                                                        Text(
-                                                            text = "${if (isPicked) "✓ " else ""}${resolvedServantName(blk)}",
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            fontWeight = if (isPicked) FontWeight.ExtraBold else FontWeight.Medium,
-                                                            color = if (isPicked) blkColor else MaterialTheme.colorScheme.onSurface
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                            val isUnassignedPicked = editedBlockId.isBlank()
-                                            val unassignedColor = KamSemanticColors.unassignedBlock
-                                            Surface(
-                                                shape = RoundedCornerShape(9.dp),
-                                                color = if (isUnassignedPicked) unassignedColor.copy(alpha = 0.24f) else MaterialTheme.colorScheme.surface,
-                                                border = BorderStroke(
-                                                    width = if (isUnassignedPicked) 1.5.dp else 1.dp,
-                                                    color = if (isUnassignedPicked) unassignedColor else extColors.hairline
-                                                ),
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(9.dp))
-                                                    .clickable(enabled = canChangePositionOrBlock) { editedBlockId = "" }
-                                                    .testTag("edit_student_block_option_unassigned")
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                                ) {
-                                                    Box(
-                                                        modifier = Modifier
-                                                            .size(8.dp)
-                                                            .clip(CircleShape)
-                                                            .background(unassignedColor)
-                                                    )
-                                                    Text(
-                                                        text = "${if (isUnassignedPicked) "✓ " else ""}بدون بلوك",
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        fontWeight = if (isUnassignedPicked) FontWeight.ExtraBold else FontWeight.Medium,
-                                                        color = if (isUnassignedPicked) unassignedColor else MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Button(
-                                            onClick = {
-                                                val cleanName = editedName.trim()
-                                                if (cleanName.isNotEmpty()) {
-                                                    val num = (editedNumber.toIntOrNull() ?: student.studentNumber.toInt())
-                                                        .coerceIn(1, 2000)
-                                                    onSaveEdits(
-                                                        cleanName,
-                                                        num,
-                                                        editedBlockId,
-                                                        editedPhoneNumber.trim(),
-                                                        editedWhatsappNumber.trim(),
-                                                        editedPersonalNote.trim(),
-                                                        editedWearingTunic
-                                                    )
-                                                    isEditing = false
-                                                }
-                                            },
-                                            enabled = editedName.trim().isNotEmpty(),
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 38.dp)
-                                                .testTag("save_student_edits_button")
-                                        ) {
-                                            Text("حفظ التعديلات", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
-                                        }
-                                        OutlinedButton(
-                                            onClick = {
-                                                editedName = student.name
-                                                editedNumber = student.studentNumber.toString()
-                                                editedBlockId = student.blockId
-                                                editedPhoneNumber = student.phoneNumber
-                                                editedWhatsappNumber = student.whatsappNumber
-                                                editedPersonalNote = student.personalNote
-                                                editedWearingTunic = student.wearingTunic
-                                                isEditing = false
-                                            },
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 38.dp)
-                                        ) {
-                                            Text("إلغاء", style = MaterialTheme.typography.labelMedium)
-                                        }
-                                    }
-                                }
                             }
                         }
                     }

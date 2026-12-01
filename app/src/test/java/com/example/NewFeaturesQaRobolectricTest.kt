@@ -626,6 +626,20 @@ class NewFeaturesQaRobolectricTest {
         assertTrue("Expected at least 2 visible '🥼 تونية' badges in MessagesScreen, found $tunicBadgesCount", tunicBadgesCount >= 2)
         composeTestRule.onNodeWithTag("child_notification_card_msg_tunic_notif").assertIsDisplayed()
         composeTestRule.onNodeWithTag("attendance_visual_report_card_msg_att_report").assertIsDisplayed()
+
+        // Tap Child Notification Card -> verify Quick Child Card opens with Block, Phone Call, WhatsApp, and Full Profile Button
+        composeTestRule.onNodeWithTag("child_notification_card_msg_tunic_notif").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("chat_child_quick_profile_dialog").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("chat_child_quick_block_badge").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("chat_child_quick_call_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("chat_child_quick_whatsapp_button").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("chat_open_full_child_profile_button").assertIsDisplayed()
+
+        // Tap Open Full Child Profile -> verify ChildProfileFullSheet opens directly from chat!
+        composeTestRule.onNodeWithTag("chat_open_full_child_profile_button").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("child_profile_full_sheet").assertIsDisplayed()
         println("QA_PASS: qa03_messagesScreen_tunicBadgeOnChildNotificationAndReports (tunicBadgesVisible=$tunicBadgesCount)")
     }
 
@@ -741,8 +755,14 @@ class NewFeaturesQaRobolectricTest {
             }
         }
 
-        // 1. Locked as Admin -> student move & reorder buttons MUST be hidden
+        // 0. By default on fresh open, all blocks are collapsed (students hidden until servant taps block header)
         composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("student_row_stu_1").assertDoesNotExist()
+        composeTestRule.onNodeWithText("بلوك أبانوب").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("student_row_stu_1").assertIsDisplayed()
+
+        // 1. Locked as Admin -> student move & reorder buttons MUST be hidden
         saveScreenshot("09_home_locked_no_move_buttons", activity = homeActivity)
         composeTestRule.onNodeWithTag("move_student_button_stu_1").assertDoesNotExist()
         composeTestRule.onNodeWithTag("move_student_button_stu_2").assertDoesNotExist()
@@ -766,6 +786,11 @@ class NewFeaturesQaRobolectricTest {
         composeTestRule.waitForIdle()
         saveScreenshot("10_home_unlocked_move_buttons", activity = homeActivity)
         composeTestRule.onNodeWithTag("move_student_button_stu_1").assertIsDisplayed()
+
+        // 4. Tapping student avatar on HomeScreen opens full ChildProfileFullSheet (NOT photo picker!)
+        composeTestRule.onNodeWithTag("student_avatar_stu_1").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("child_profile_full_sheet").assertIsDisplayed()
         println("QA_PASS: qa04c_homeScreen_lockHidesMoveButtonsForAdminAndServant")
     }
 }

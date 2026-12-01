@@ -258,20 +258,19 @@ fun HomeScreen(
     }
 
     fun isBlockCollapsed(blockId: String): Boolean {
-        return localCollapsedOverrides[blockId] ?: (blockId in state.collapsedBlockIds)
+        return localCollapsedOverrides[blockId] ?: true
     }
 
     val listState = rememberLazyListState()
     val elevatedRowSurfaceColor = KamSemanticColors.elevatedSurface
     val onOpenMoveSheetRemembered: (Student) -> Unit = remember { { studentForMoveSheet = it } }
     val onOpenDetailsSheetRemembered: (Student) -> Unit = remember { { studentForDetailsSheet = it } }
-    val onOpenPhotoSheetRemembered: (Student) -> Unit = remember { { studentForPhotoDialog = it } }
+    val onOpenPhotoSheetRemembered: (Student) -> Unit = remember { { studentForDetailsSheet = it } }
     val onOpenOwnServantPhotoRemembered: () -> Unit = remember { { showOwnServantPhotoDialog = true } }
-    val currentCollapsedBlockIds by rememberUpdatedState(state.collapsedBlockIds)
     val currentOnToggleBlockCollapsed by rememberUpdatedState(onToggleBlockCollapsed)
     val onToggleCollapseByIdRemembered: (String) -> Unit = remember {
         { blockId ->
-            val next = !(localCollapsedOverrides[blockId] ?: (blockId in currentCollapsedBlockIds))
+            val next = !(localCollapsedOverrides[blockId] ?: true)
             localCollapsedOverrides[blockId] = next
             currentOnToggleBlockCollapsed(blockId)
         }
@@ -479,7 +478,7 @@ fun HomeScreen(
                             onAwardCard = onHomeCardTapRemembered,
                             onOpenMoveDialog = { studentForMoveSheet = it },
                             onOpenDetailsDialog = { studentForDetailsSheet = it },
-                            onOpenPhotoPicker = { studentForPhotoDialog = it }
+                            onOpenPhotoPicker = { studentForDetailsSheet = it }
                         )
                     }
                 }
@@ -1494,7 +1493,7 @@ private fun ServantBlockHeaderCard(
             )
             .testTag("servant_block_header_card_${block.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
@@ -1502,147 +1501,43 @@ private fun ServantBlockHeaderCard(
                     headerAccentShape
                 )
                 .clickable(onClick = onRowClick)
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // Line 1: Full-width Avatar + Full Block Name + Expand/Collapse Counter Pill (never squeezed by buttons at large UI scale)
             Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                ServantAvatarCircle(
-                    servantUid = block.servantId,
-                    servantName = resolvedOwnerName,
-                    groupId = groupId,
-                    memberProfile = servantProfile,
-                    accentColor = blockAccent,
-                    size = 42.dp,
-                    isEditable = isOwnBlock || isAdmin,
-                    blockId = block.id,
-                    onClick = onAvatarClick
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    ServantAvatarCircle(
+                        servantUid = block.servantId,
+                        servantName = resolvedOwnerName,
+                        groupId = groupId,
+                        memberProfile = servantProfile,
+                        accentColor = blockAccent,
+                        size = 42.dp,
+                        isEditable = isOwnBlock || isAdmin,
+                        blockId = block.id,
+                        onClick = onAvatarClick
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
                     Text(
                         text = "بلوك $resolvedOwnerName",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
-                    )
-                    val assignedLabel = when {
-                        block.servantId.isNotBlank() && servantProfile != null ->
-                            "$groupName • $studentsCount طفل • الخادم: ${servantProfile.displayName.ifBlank { resolvedOwnerName }}"
-                        block.servantId.isBlank() && isAdmin ->
-                            "$groupName • $studentsCount طفل • بدون خادم مربوط"
-                        else -> "$groupName • $studentsCount طفل"
-                    }
-                    Text(
-                        text = assignedLabel,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
                 }
-            }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
-            ) {
-                if (canReorderBlock) {
-                    if (!isFirstBlock) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, blockAccent.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onMoveBlockToTop)
-                                .testTag("home_block_move_top_${block.id}")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = "⏫",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = blockAccent
-                                )
-                            }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, blockAccent.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onMoveBlockUp)
-                                .testTag("home_block_move_up_${block.id}")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowUpward,
-                                    contentDescription = "تحريك البلوك لأعلى",
-                                    tint = blockAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                    if (!isLastBlock) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                            border = BorderStroke(1.dp, blockAccent.copy(alpha = 0.7f)),
-                            modifier = Modifier
-                                .size(28.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onMoveBlockDown)
-                                .testTag("home_block_move_down_${block.id}")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.ArrowDownward,
-                                    contentDescription = "تحريك البلوك لأسفل",
-                                    tint = blockAccent,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-
-                if ((isAdmin || isOwnBlock) && onAdminEditBlockClick != null) {
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
-                        border = BorderStroke(1.2.dp, blockAccent.copy(alpha = 0.85f)),
-                        modifier = Modifier
-                            .clickable(onClick = onAdminEditBlockClick)
-                            .testTag("home_admin_assign_servant_button_${block.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = if (isAdmin) "تعيين خادم وتعديل البلوك" else "تعديل لون واسم البلوك",
-                                tint = blockAccent,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = if (isAdmin) "تعيين خادم" else "تعديل لوني",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
+                Spacer(modifier = Modifier.width(8.dp))
 
                 Box(
                     modifier = Modifier
@@ -1663,6 +1558,130 @@ private fun ServantBlockHeaderCard(
                             tint = blockAccent,
                             modifier = Modifier.size(20.dp)
                         )
+                    }
+                }
+            }
+
+            // Line 2: Block Subtitle + Compact Reorder & Assign Servant Actions
+            val assignedLabel = when {
+                block.servantId.isNotBlank() && servantProfile != null ->
+                    "$groupName • $studentsCount طفل • الخادم: ${servantProfile.displayName.ifBlank { resolvedOwnerName }}"
+                block.servantId.isBlank() && isAdmin ->
+                    "$groupName • $studentsCount طفل • بدون خادم مربوط"
+                else -> "$groupName • $studentsCount طفل"
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = assignedLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp)
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    if (canReorderBlock) {
+                        if (!isFirstBlock) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, blockAccent.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onMoveBlockToTop)
+                                    .testTag("home_block_move_top_${block.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "⏫",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = blockAccent
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, blockAccent.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onMoveBlockUp)
+                                    .testTag("home_block_move_up_${block.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowUpward,
+                                        contentDescription = "تحريك البلوك لأعلى",
+                                        tint = blockAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (!isLastBlock) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                                border = BorderStroke(1.dp, blockAccent.copy(alpha = 0.7f)),
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onMoveBlockDown)
+                                    .testTag("home_block_move_down_${block.id}")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.ArrowDownward,
+                                        contentDescription = "تحريك البلوك لأسفل",
+                                        tint = blockAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if ((isAdmin || isOwnBlock) && onAdminEditBlockClick != null) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            border = BorderStroke(1.2.dp, blockAccent.copy(alpha = 0.85f)),
+                            modifier = Modifier
+                                .clickable(onClick = onAdminEditBlockClick)
+                                .testTag("home_admin_assign_servant_button_${block.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = if (isAdmin) "تعيين خادم وتعديل البلوك" else "تعديل لون واسم البلوك",
+                                    tint = blockAccent,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isAdmin) "تعيين خادم" else "تعديل لوني",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
                     }
                 }
             }
