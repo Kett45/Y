@@ -37,7 +37,7 @@ jobs:
           else
             CHANGED_SINCE_APK="$CHANGED_IN_HEAD"
           fi
-          GRADLE_VER_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "18")
+          GRADLE_VER_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "20")
           MANIFEST_VER_CODE=$(grep -oP '"versionCode"\s*:\s*\K[0-9]+' releases/version.json 2>/dev/null || echo "0")
           MANIFEST_SHA256=$(grep -oP '"apkSha256"\s*:\s*"\K[^"]+' releases/version.json 2>/dev/null || echo "")
           ACTUAL_APK_SHA256=""
@@ -102,8 +102,8 @@ jobs:
           FORCE_FULL: ${{ github.event.inputs.requires_full_install || 'true' }}
         run: |
           mkdir -p releases
-          VERSION_NAME=$(grep -oP 'propVersionName\s*=.*"\K[^"]+' app/build.gradle.kts || echo "1.19")
-          VERSION_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "19")
+          VERSION_NAME=$(grep -oP 'propVersionName\s*=.*"\K[^"]+' app/build.gradle.kts || echo "1.20")
+          VERSION_CODE=$(grep -oP 'propVersionCode\s*=.*:\s*\K[0-9]+' app/build.gradle.kts || echo "20")
           MIN_DELTA_BASE=$((VERSION_CODE - 3))
           if [ "$MIN_DELTA_BASE" -lt 1 ]; then
             MIN_DELTA_BASE=1
@@ -138,7 +138,7 @@ jobs:
             "updatedAt": "${NOW_ISO}",
             "apkDirectUrl": "${SINGLE_AUTO_URL}",
             "deltaSyncUrl": "${DELTA_JSON_URL}",
-            "releaseNotesArabic": "الإصدار ${VERSION_NAME} (نجم الكارت v${VERSION_NAME}): إعادة هيكلة الإعدادات في صفحات فرعية، دمج إعدادات المجموعة والدعوة عبر Gmail، تحريك البلوكات مع إعادة الترقيم التلقائي، قفل نقل الطلاب، وسجل الأحداث مع التراجع للأمين (${SHORT_SHA})."
+            "releaseNotesArabic": "الإصدار ${VERSION_NAME} (نجم الكارت v${VERSION_NAME}): طي البلوكات تلقائياً عند الفتح، تنسيق الأسماء مع تكبير الشاشة، فتح بروفايل الطفل عند الضغط على الصورة، التعديل الفوري في أعلى البروفايل مع رقمي الموبايل والواتساب، وكارت الطفل السريع في محادثة الجروب (${SHORT_SHA})."
           }
           EOF
 
@@ -192,8 +192,8 @@ jobs:
           name: "نجم الكارت v${{ env.VERSION_NAME }} - أحدث نسخة للأندرويد (APK)"
           body: |
             ## 📲 تحميل تطبيق نجم الكارت v${{ env.VERSION_NAME }} للأندرويد
-            - **🔗 الرابط المباشر للأحدث (GitHub Release):**
-              https://github.com/${{ github.repository }}/releases/latest/download/kAM-Lite.apk
+            - **🔗 الرابط المباشر الوحيد لتحميل الـ APK:**
+              https://github.com/${{ github.repository }}/raw/main/releases/kAM-Lite.apk
             - **🔒 بصمة الملف الحالية (SHA-256):** `${{ env.APK_SHA256 }}`
           draft: false
           prerelease: false

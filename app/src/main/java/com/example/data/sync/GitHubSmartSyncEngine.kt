@@ -915,10 +915,8 @@ object GitHubSmartSyncEngine {
         }
 
         val candidateUrls = listOf(
-            state.latestDirectApkUrl.ifBlank { defaultDirectApkUrl() },
-            "https://raw.githubusercontent.com/$FIXED_GITHUB_REPO/main/releases/kAM-Lite.apk",
-            "https://github.com/$FIXED_GITHUB_REPO/releases/latest/download/kAM-Lite.apk"
-        ).distinct()
+            defaultDirectApkUrl()
+        )
 
         _syncState.value = _syncState.value.copy(
             isDownloadingApk = true,

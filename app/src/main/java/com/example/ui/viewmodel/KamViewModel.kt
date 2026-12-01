@@ -4335,7 +4335,7 @@ class KamViewModel(
                 append(greeting)
                 append("تمت دعوتك للانضمام كخادم في مجموعة «$groupName» على تطبيق نجم الكارت.\n\n")
                 append("🔑 رمز الدخول اليومي للمجموعة (صالح لمدة ٢٤ ساعة فقط): $inviteCode\n\n")
-                append("📲 رابط تحميل أحدث نسخة من التطبيق:\nhttps://github.com/Kett45/Y/raw/main/releases/kAM-Lite.apk\n\n")
+                append("📲 رابط تحميل أحدث نسخة من التطبيق:\n${com.example.data.sync.GitHubSmartSyncEngine.defaultDirectApkUrl()}\n\n")
                 append("خطوات الانضمام:\n")
                 append("1. افتح التطبيق واختر «أنا خادم (لدي رمز)».\n")
                 append("2. اكتب اسمك وأدخل الرمز الكامل: $inviteCode\n")

@@ -20,8 +20,8 @@ android {
     applicationId = "com.aistudio.kamlite.rtyxqp"
     minSdk = 24
     targetSdk = 36
-    val propVersionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 19
-    val propVersionName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.19"
+    val propVersionCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 20
+    val propVersionName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.20"
     val propGithubRepo = (project.findProperty("GITHUB_REPO") as? String)?.takeIf { it.isNotBlank() } ?: "Kett45/Y"
     val propEnableStrictMode = (project.findProperty("ENABLE_STRICT_MODE") as? String)?.toBoolean() ?: false
     versionCode = propVersionCode
@@ -109,8 +109,8 @@ tasks.register("syncReleaseApk") {
   outputs.upToDateWhen { false }
 
   val useReleaseKeystore = hasReleaseKeystore
-  val verCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 19
-  val verName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.19"
+  val verCode = (project.findProperty("APP_VERSION_CODE") as? String)?.toIntOrNull() ?: 20
+  val verName = (project.findProperty("APP_VERSION_NAME") as? String)?.takeIf { it.isNotBlank() } ?: "1.20"
   val repoSlug = (project.findProperty("GITHUB_REPO") as? String)?.takeIf { it.isNotBlank() } ?: "Kett45/Y"
   val releasesDir = rootProject.layout.projectDirectory.dir("releases").asFile
   val releaseApkProvider = layout.buildDirectory.file("outputs/apk/release/app-release.apk")
@@ -171,7 +171,7 @@ tasks.register("syncReleaseApk") {
         "updatedAt": "$nowIsoUtc",
         "apkDirectUrl": "$singleAutoUrl",
         "deltaSyncUrl": "$deltaUrl",
-        "releaseNotesArabic": "الإصدار $verName (نجم الكارت v$verName): إعادة هيكلة الإعدادات في صفحات فرعية، دمج إعدادات المجموعة والدعوة عبر Gmail، تحريك البلوكات مع إعادة الترقيم التلقائي، قفل نقل الطلاب، وسجل الأحداث مع التراجع للأمين."
+        "releaseNotesArabic": "الإصدار $verName (نجم الكارت v$verName): طي البلوكات تلقائياً عند الفتح، تنسيق الأسماء مع تكبير الشاشة، فتح بروفايل الطفل عند الضغط على الصورة، التعديل الفوري في أعلى البروفايل مع رقمي الموبايل والواتساب، وكارت الطفل السريع في محادثة الجروب."
       }
       """.trimIndent() + "\n"
     )
