@@ -465,8 +465,11 @@ private fun formatCrossServantDiffSystemMessage(
 fun SmartAttendanceScreen(
     state: KamScreenState,
     currentUserId: String,
+    initialModeKeyOverride: String? = null,
+    onConsumeInitialModeKeyOverride: () -> Unit = {},
     onAwardCard: (Student, CardType) -> Unit = { _, _ -> },
     onUndoCardEvent: (CardEvent) -> Unit = {},
+    onUpdateStudent: (Student, String, Int, String, String, String, String, Boolean) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
@@ -497,6 +500,23 @@ fun SmartAttendanceScreen(
                     CardType.fromId(savedKey)?.let { c -> c != CardType.CUSTOM_ELDER || customCardConfig.enabled } == true
             }
         mutableStateOf(cachedMode ?: MODE_KEY_UNSELECTED)
+    }
+    LaunchedEffect(initialModeKeyOverride) {
+        val overrideKey = initialModeKeyOverride?.trim().orEmpty()
+        if (overrideKey.isNotBlank()) {
+            val normalizedKey = when {
+                overrideKey == "ATTENDANCE" || overrideKey == MODE_KEY_NORMAL_ATTENDANCE -> MODE_KEY_NORMAL_ATTENDANCE
+                overrideKey.startsWith("CARD:") -> overrideKey.removePrefix("CARD:")
+                else -> overrideKey
+            }
+            val isValidOverride = normalizedKey == MODE_KEY_NORMAL_ATTENDANCE ||
+                CardType.fromId(normalizedKey)?.let { c -> c != CardType.CUSTOM_ELDER || customCardConfig.enabled } == true
+            if (isValidOverride) {
+                selectedModeKey = normalizedKey
+                LocalClassroomCache.saveSmartSwipeSelectedMode(groupId, activeWeekKey, normalizedKey)
+            }
+            onConsumeInitialModeKeyOverride()
+        }
     }
     val sessionMode: SwipeSessionMode = remember(selectedModeKey, customCardConfig.enabled) {
         when (selectedModeKey) {
@@ -806,31 +826,42 @@ fun SmartAttendanceScreen(
         val reportIcon = activeCard?.displaySymbol(customCardConfig) ?: "📋"
         val reportColorKey = activeCard?.displayColorKey(customCardConfig) ?: "EMERALD"
 
-        // Collect all students marked PRESENT / received card in this session (names only in the single message)
-        val presentBatchEntries = snapshotEntries
+        // Merge ALL recorded students for this mode (both existing in activeRecordsByStudentId and swiped in this session)
+        // while NEVER treating unswiped remaining students as present or absent!
+        val mergedEntriesMap = LinkedHashMap<String, PendingSystemChatEntry>()
+        if (modeToReport == sessionMode) {
+            for (stu in orderedStudents) {
+                val rec = activeRecordsByStudentId[stu.id] ?: continue
+                val kind = when (rec.attendanceStatus) {
+                    AttendanceStatus.PRESENT -> ReportEventKind.PRESENT
+                    AttendanceStatus.ABSENT -> if (activeCard == null) ReportEventKind.ABSENT else ReportEventKind.NO_CARD
+                    AttendanceStatus.ISSUE -> ReportEventKind.ISSUE
+                }
+                mergedEntriesMap[stu.id] = PendingSystemChatEntry(
+                    studentId = stu.id,
+                    studentName = stu.name,
+                    studentNumber = stu.studentNumber,
+                    kind = kind,
+                    note = rec.note,
+                    cardLabel = cardContextTitle
+                )
+            }
+        }
+        for (entry in snapshotEntries) {
+            if (entry.studentId.isNotBlank()) {
+                mergedEntriesMap[entry.studentId] = entry
+            }
+        }
+        val effectiveEntries = mergedEntriesMap.values.toList()
+
+        // Collect all students explicitly marked PRESENT / received card
+        val presentBatchEntries = effectiveEntries
             .filter { it.kind == ReportEventKind.PRESENT }
             .sortedBy { it.studentNumber }
-        val nonPresentBatchIds = snapshotEntries
-            .filter { it.kind != ReportEventKind.PRESENT }
-            .map { it.studentId }
-            .toSet()
-        val presentFromActiveRecords = if (modeToReport == sessionMode) {
-            orderedStudents.filter { stu ->
-                stu.id !in nonPresentBatchIds &&
-                    activeRecordsByStudentId[stu.id]?.attendanceStatus == AttendanceStatus.PRESENT
-            }
-        } else {
-            emptyList()
-        }
         val presentPairs = LinkedHashMap<String, Pair<String, Long>>()
         for (item in presentBatchEntries) {
             if (item.studentId.isNotBlank()) {
                 presentPairs[item.studentId] = item.studentName to item.studentNumber
-            }
-        }
-        for (stu in presentFromActiveRecords) {
-            if (stu.id.isNotBlank() && !presentPairs.containsKey(stu.id)) {
-                presentPairs[stu.id] = stu.name to stu.studentNumber
             }
         }
         val sortedPresentPairs = presentPairs.entries.sortedBy { it.value.second }
@@ -845,7 +876,7 @@ fun SmartAttendanceScreen(
             reportColorKey = reportColorKey,
             servantUid = currentUserId,
             servantName = servantDisplayName,
-            entries = snapshotEntries,
+            entries = effectiveEntries,
             presentStudentIds = combinedPresentIds,
             presentStudentNames = combinedPresentNames,
             cardContextTitle = cardContextTitle
@@ -1493,8 +1524,8 @@ fun SmartAttendanceScreen(
                         preparedCount = preparedCount,
                         totalCount = totalCount,
                         showSummaryView = showSummaryView,
-                        canUndo = undoStack.isNotEmpty(),
-                        onUndo = ::undoLastGesture,
+                        canUndo = false,
+                        onUndo = {},
                         onToggleSummary = {
                             if (!isModeSelected) {
                                 triggerSelectCardPrompt()
@@ -1551,7 +1582,7 @@ fun SmartAttendanceScreen(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                    } else if ((showSummaryView || (remainingStudentsQueue.isEmpty() && !isEditingSpecificPreparedStudent)) && isModeSelected) {
+                    } else if ((showSummaryView || remainingStudentsQueue.isEmpty()) && isModeSelected) {
                         SmartAttendanceSummaryView(
                             selectedCardType = selectedCardType,
                             customCardConfig = customCardConfig,
@@ -1560,10 +1591,12 @@ fun SmartAttendanceScreen(
                             blockById = blockById,
                             isAdmin = state.isAdmin,
                             currentUserId = currentUserId,
-                            onSelectStudentToEdit = { index ->
-                                editingPreparedStudentIndex = index
-                                isEditingSpecificPreparedStudent = true
-                                showSummaryView = false
+                            onChangeStudentStatusFromSummary = { stu, newStatus ->
+                                if (newStatus == AttendanceStatus.ISSUE) {
+                                    studentPendingIssueNote = stu
+                                } else {
+                                    recordStudentAttendance(stu, newStatus)
+                                }
                             },
                             onAdminDeleteRecord = ::adminDeleteRecord,
                             onResumeUnprepared = {
@@ -1577,25 +1610,20 @@ fun SmartAttendanceScreen(
                                 onClose()
                             }
                         )
-                    } else if (!isEditingSpecificPreparedStudent && !hasRemainingRegularStudents && remainingTunicStudents.isNotEmpty() && !dismissedTunicSeparator) {
+                    } else if (!hasRemainingRegularStudents && remainingTunicStudents.isNotEmpty() && !dismissedTunicSeparator) {
                         WhiteTunicGroupSeparatorCard(
                             tunicStudents = remainingTunicStudents,
                             selectedCardType = selectedCardType,
                             customCardConfig = customCardConfig,
-                            canUndo = undoStack.isNotEmpty(),
+                            canUndo = false,
                             onStartTunicGroup = {
                                 dismissedTunicSeparator = true
                             },
-                            onUndo = ::undoLastGesture
+                            onUndo = {}
                         )
                     } else {
-                        val currentStudent = if (isEditingSpecificPreparedStudent) {
-                            orderedStudents[editingPreparedStudentIndex.coerceIn(0, orderedStudents.lastIndex)]
-                        } else {
-                            remainingStudentsQueue.firstOrNull() ?: orderedStudents.first()
-                        }
+                        val currentStudent = remainingStudentsQueue.firstOrNull() ?: orderedStudents.first()
                         val currentBlock = blockById[currentStudent.blockId]
-                        val existingRecord = activeRecordsByStudentId[currentStudent.id]
                         val isCurrentlySkipped = currentStudent.id in skippedStudentIds
 
                         SmartAttendanceSwipeCardContent(
@@ -1604,14 +1632,29 @@ fun SmartAttendanceScreen(
                             customCardConfig = customCardConfig,
                             student = currentStudent,
                             block = currentBlock,
-                            existingRecord = existingRecord,
                             remainingStudentsCount = remainingStudentsQueue.size,
                             totalStudents = orderedStudents.size,
                             isSkippedWrapped = isCurrentlySkipped,
-                            isAdmin = state.isAdmin,
-                            currentUserId = currentUserId,
-                            canUndo = undoStack.isNotEmpty(),
                             onRequireModeSelection = ::triggerSelectCardPrompt,
+                            onToggleWearingTunic = {
+                                val nextTunic = !currentStudent.wearingTunic
+                                onUpdateStudent(
+                                    currentStudent,
+                                    currentStudent.name,
+                                    currentStudent.studentNumber.toInt(),
+                                    currentStudent.blockId,
+                                    currentStudent.phoneNumber,
+                                    currentStudent.whatsappNumber,
+                                    currentStudent.personalNote,
+                                    nextTunic
+                                )
+                                val msg = if (nextTunic) {
+                                    "🥼 تم تحديد «${currentStudent.name}» من الشمامسة (لابسي التونية) ونقله لآخر المجموعة"
+                                } else {
+                                    "تم إلغاء التونية للطفل «${currentStudent.name}»"
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            },
                             onSwipePresent = {
                                 recordStudentAttendance(currentStudent, AttendanceStatus.PRESENT)
                             },
@@ -1621,50 +1664,12 @@ fun SmartAttendanceScreen(
                             onSwipeIssue = {
                                 if (!isModeSelected) {
                                     triggerSelectCardPrompt()
-                                } else if (!canModifyRecord(existingRecord)) {
-                                    permissionErrorMessage =
-                                        "هذا الطفل تم تسجيله بواسطة «${existingRecord?.servantName.orEmpty()}» — الأمين فقط يمكنه تعديل أو حذف تسجيل خادم آخر."
                                 } else {
                                     studentPendingIssueNote = currentStudent
                                 }
                             },
                             onSkipToBack = {
                                 skipStudentToBackOfQueue(currentStudent)
-                            },
-                            onUndo = ::undoLastGesture,
-                            onNavigatePrev = {
-                                if (!isModeSelected) {
-                                    triggerSelectCardPrompt()
-                                } else if (isEditingSpecificPreparedStudent) {
-                                    val prevIdx = if (editingPreparedStudentIndex - 1 < 0) orderedStudents.lastIndex else editingPreparedStudentIndex - 1
-                                    editingPreparedStudentIndex = prevIdx
-                                } else {
-                                    // Bring the last student in the current subgroup (regular or tunic) to the front of that subgroup
-                                    val sameSubgroup = remainingStudentsQueue.filter { it.wearingTunic == currentStudent.wearingTunic }
-                                    if (sameSubgroup.size > 1) {
-                                        val lastStu = sameSubgroup.last()
-                                        val otherSubgroupSkipped = skippedStudentIds.filter { id ->
-                                            sameSubgroup.none { it.id == id }
-                                        }
-                                        val newSubgroupSkipped = sameSubgroup
-                                            .filter { it.id != lastStu.id }
-                                            .map { it.id }
-                                        skippedStudentIds.clear()
-                                        skippedStudentIds.addAll(otherSubgroupSkipped + newSubgroupSkipped)
-                                        LocalClassroomCache.saveSmartSwipeSkippedOrder(
-                                            groupId = groupId,
-                                            weekKey = activeWeekKey,
-                                            modeKey = selectedModeKey,
-                                            skippedStudentIds = skippedStudentIds.toList()
-                                        )
-                                    }
-                                }
-                            },
-                            onNavigateNext = {
-                                skipStudentToBackOfQueue(currentStudent)
-                            },
-                            onAdminDeleteRecord = {
-                                adminDeleteRecord(currentStudent)
                             }
                         )
                     }
@@ -2263,22 +2268,15 @@ private fun SmartAttendanceSwipeCardContent(
     customCardConfig: CustomCardConfig,
     student: Student,
     block: ServantBlock?,
-    existingRecord: AttendanceRecord?,
     remainingStudentsCount: Int,
     totalStudents: Int,
     isSkippedWrapped: Boolean = false,
-    isAdmin: Boolean,
-    currentUserId: String,
-    canUndo: Boolean,
     onRequireModeSelection: () -> Unit,
+    onToggleWearingTunic: () -> Unit,
     onSwipePresent: () -> Unit,
     onSwipeAbsent: () -> Unit,
     onSwipeIssue: () -> Unit,
-    onSkipToBack: () -> Unit,
-    onUndo: () -> Unit,
-    onNavigatePrev: () -> Unit,
-    onNavigateNext: () -> Unit,
-    onAdminDeleteRecord: () -> Unit
+    onSkipToBack: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2389,7 +2387,7 @@ private fun SmartAttendanceSwipeCardContent(
                         translationY = offsetY.value.coerceAtLeast(-40f)
                         rotationZ = (offsetX.value / 28f).coerceIn(-12f, 12f)
                     }
-                    .pointerInput(student.id, existingRecord?.id, selectedCardType?.id, isModeSelected) {
+                    .pointerInput(student.id, selectedCardType?.id, isModeSelected) {
                         detectDragGestures(
                             onDragEnd = {
                                 val endX = offsetX.value
@@ -2498,20 +2496,23 @@ private fun SmartAttendanceSwipeCardContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            if (student.wearingTunic) {
-                                Surface(
-                                    color = Color.White,
-                                    shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.2.dp, Color(0xFF0284C7))
-                                ) {
-                                    Text(
-                                        text = "🥼 لابس تونية",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = Color(0xFF0369A1),
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
+                            Surface(
+                                onClick = onToggleWearingTunic,
+                                color = if (student.wearingTunic) Color.White else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    width = if (student.wearingTunic) 1.4.dp else 1.dp,
+                                    color = if (student.wearingTunic) Color(0xFF0284C7) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.testTag("smart_attendance_toggle_tunic_button")
+                            ) {
+                                Text(
+                                    text = if (student.wearingTunic) "🥼 لابس تونية (شمّاس)" else "🥼 تونية",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = if (student.wearingTunic) Color(0xFF0369A1) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
                             }
                             if (isSkippedWrapped) {
                                 Surface(
@@ -2540,18 +2541,6 @@ private fun SmartAttendanceSwipeCardContent(
                                 )
                             }
                         }
-                    }
-
-                    // Existing status banner if already prepared this week
-                    if (existingRecord != null) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        ExistingAttendanceBadgeStrip(
-                            selectedCardType = selectedCardType,
-                            customCardConfig = customCardConfig,
-                            record = existingRecord,
-                            canDelete = isAdmin || existingRecord.servantId.isBlank() || existingRecord.servantId == currentUserId,
-                            onDelete = onAdminDeleteRecord
-                        )
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
@@ -2654,53 +2643,27 @@ private fun SmartAttendanceSwipeCardContent(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    // Student Name + Queue Navigation
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                    // Student Name + Remaining Count (single clean column without small prev/next buttons)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        IconButton(
-                            onClick = onNavigatePrev,
-                            modifier = Modifier.testTag("attendance_prev_student_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                contentDescription = "الطفل السابق"
-                            )
-                        }
-
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text(
-                                text = student.name,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                textAlign = TextAlign.Center,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.testTag("smart_attendance_student_name")
-                            )
-                            Text(
-                                text = "المتبقي في الطابور: $remainingStudentsCount من $totalStudents",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-
-                        IconButton(
-                            onClick = onNavigateNext,
-                            modifier = Modifier.testTag("attendance_next_student_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                                contentDescription = "تخطي للطفل التالي"
-                            )
-                        }
+                        Text(
+                            text = student.name,
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("smart_attendance_student_name")
+                        )
+                        Text(
+                            text = "المتبقي في الطابور: $remainingStudentsCount من $totalStudents",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
             }
@@ -2779,52 +2742,26 @@ private fun SmartAttendanceSwipeCardContent(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Row 2: Skip to End of Queue (keeping studentNumber) + Undo Last Action
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+        // Row 2: Single Skip Button -> moves current child to the end of their subgroup
+        FilledTonalButton(
+            onClick = onSkipToBack,
+            shape = RoundedCornerShape(14.dp),
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("btn_skip_student_to_end")
         ) {
-            // Skip child -> wraps around to the very end of the remaining queue with their same sequential studentNumber
-            FilledTonalButton(
-                onClick = onSkipToBack,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .weight(1.4f)
-                    .testTag("btn_skip_student_to_end")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                    contentDescription = "تخطي لآخر القائمة",
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(
-                    text = "تخطي لآخر الطابور (#${student.studentNumber})",
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1
-                )
-            }
-
-            // Undo Last Gesture or Skip
-            OutlinedButton(
-                onClick = onUndo,
-                enabled = canUndo,
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("btn_undo_last_attendance")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Undo,
-                    contentDescription = "تراجع",
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("تراجع", fontWeight = FontWeight.Bold, maxLines = 1)
-            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                contentDescription = "تخطي لآخر المجموعة",
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "⏭ تخطي لآخر المجموعة (#${student.studentNumber})",
+                fontWeight = FontWeight.ExtraBold,
+                maxLines = 1
+            )
         }
     }
 }
@@ -3006,7 +2943,7 @@ private fun SmartAttendanceSummaryView(
     blockById: Map<String, ServantBlock>,
     isAdmin: Boolean,
     currentUserId: String,
-    onSelectStudentToEdit: (Int) -> Unit,
+    onChangeStudentStatusFromSummary: (Student, AttendanceStatus) -> Unit,
     onAdminDeleteRecord: (Student) -> Unit,
     onResumeUnprepared: () -> Unit,
     onFinishAndClose: () -> Unit
@@ -3076,7 +3013,8 @@ private fun SmartAttendanceSummaryView(
                     )
                     Button(
                         onClick = onResumeUnprepared,
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("summary_resume_unprepared_button")
                     ) {
                         Text("استكمال السحب", fontWeight = FontWeight.Bold)
                     }
@@ -3119,15 +3057,16 @@ private fun SmartAttendanceSummaryView(
                     key = { "absent_${it.id}" }
                 ) { stu ->
                     val rec = recordsByStudentId[stu.id]
-                    val idx = orderedStudents.indexOfFirst { it.id == stu.id }
+                    val canModify = isAdmin || rec?.servantId.isNullOrBlank() || rec?.servantId == currentUserId
                     SummaryStudentRow(
                         student = stu,
                         block = blockById[stu.blockId],
                         record = rec,
+                        selectedCardType = selectedCardType,
                         badgeColor = MaterialTheme.colorScheme.error,
-                        canEdit = isAdmin || rec?.servantId == currentUserId,
-                        canDelete = isAdmin || rec?.servantId == currentUserId,
-                        onEdit = { if (idx >= 0) onSelectStudentToEdit(idx) },
+                        canEdit = canModify,
+                        canDelete = canModify,
+                        onChangeStatus = { newStatus -> onChangeStudentStatusFromSummary(stu, newStatus) },
                         onDelete = { onAdminDeleteRecord(stu) }
                     )
                 }
@@ -3149,15 +3088,16 @@ private fun SmartAttendanceSummaryView(
                     key = { "issue_${it.id}" }
                 ) { stu ->
                     val rec = recordsByStudentId[stu.id]
-                    val idx = orderedStudents.indexOfFirst { it.id == stu.id }
+                    val canModify = isAdmin || rec?.servantId.isNullOrBlank() || rec?.servantId == currentUserId
                     SummaryStudentRow(
                         student = stu,
                         block = blockById[stu.blockId],
                         record = rec,
+                        selectedCardType = selectedCardType,
                         badgeColor = extColors.offlineAmber,
-                        canEdit = isAdmin || rec?.servantId == currentUserId,
-                        canDelete = isAdmin || rec?.servantId == currentUserId,
-                        onEdit = { if (idx >= 0) onSelectStudentToEdit(idx) },
+                        canEdit = canModify,
+                        canDelete = canModify,
+                        onChangeStatus = { newStatus -> onChangeStudentStatusFromSummary(stu, newStatus) },
                         onDelete = { onAdminDeleteRecord(stu) }
                     )
                 }
@@ -3183,15 +3123,16 @@ private fun SmartAttendanceSummaryView(
                     key = { "present_${it.id}" }
                 ) { stu ->
                     val rec = recordsByStudentId[stu.id]
-                    val idx = orderedStudents.indexOfFirst { it.id == stu.id }
+                    val canModify = isAdmin || rec?.servantId.isNullOrBlank() || rec?.servantId == currentUserId
                     SummaryStudentRow(
                         student = stu,
                         block = blockById[stu.blockId],
                         record = rec,
+                        selectedCardType = selectedCardType,
                         badgeColor = extColors.onlineGreen,
-                        canEdit = isAdmin || rec?.servantId.isNullOrBlank() || rec?.servantId == currentUserId,
-                        canDelete = isAdmin || rec?.servantId.isNullOrBlank() || rec?.servantId == currentUserId,
-                        onEdit = { if (idx >= 0) onSelectStudentToEdit(idx) },
+                        canEdit = canModify,
+                        canDelete = canModify,
+                        onChangeStatus = { newStatus -> onChangeStudentStatusFromSummary(stu, newStatus) },
                         onDelete = { onAdminDeleteRecord(stu) }
                     )
                 }
@@ -3254,100 +3195,176 @@ private fun SummaryStudentRow(
     student: Student,
     block: ServantBlock?,
     record: AttendanceRecord?,
+    selectedCardType: CardType?,
     badgeColor: Color,
     canEdit: Boolean,
     canDelete: Boolean,
-    onEdit: () -> Unit,
+    onChangeStatus: (AttendanceStatus) -> Unit,
     onDelete: () -> Unit
 ) {
+    val extColors = LocalKamExtendedColors.current
+    val currentStatus = record?.attendanceStatus
     Surface(
         color = MaterialTheme.colorScheme.surface,
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.38f)),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("summary_student_row_${student.id}")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Text(
-                        text = "#${student.studentNumber} ${student.name}",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    if (student.wearingTunic) {
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, Color(0xFF0284C7))
-                        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "#${student.studentNumber} ${student.name}",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (student.wearingTunic) {
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(6.dp),
+                                border = BorderStroke(1.dp, Color(0xFF0284C7))
+                            ) {
+                                Text(
+                                    text = "🥼 تونية",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = Color(0xFF0369A1),
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                )
+                            }
+                        }
+                        if (block != null) {
                             Text(
-                                text = "🥼 تونية",
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color(0xFF0369A1),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                text = "• ${block.servantName}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
-                    if (block != null) {
+                    if (!record?.note.isNullOrBlank()) {
                         Text(
-                            text = "• ${block.servantName}",
+                            text = "ملاحظة: ${record?.note}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = badgeColor,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    if (!record?.servantName.isNullOrBlank()) {
+                        Text(
+                            text = "بواسطة: ${record?.servantName}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 }
-                if (!record?.note.isNullOrBlank()) {
-                    Text(
-                        text = "ملاحظة: ${record?.note}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = badgeColor,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-                if (!record?.servantName.isNullOrBlank()) {
-                    Text(
-                        text = "بواسطة: ${record?.servantName}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (canEdit) {
-                    IconButton(
-                        onClick = onEdit,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Edit,
-                            contentDescription = "تعديل الحالة",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
                 if (canDelete) {
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier
+                            .size(36.dp)
+                            .testTag("summary_delete_${student.id}")
                     ) {
                         Icon(
                             imageVector = Icons.Default.Delete,
                             contentDescription = "حذف التسجيل",
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            if (canEdit) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val presentLabel = if (selectedCardType == null) "✓ حاضر" else "✓ أخذ الكارت"
+                    val absentLabel = if (selectedCardType == null) "✕ غايب" else "✕ ما حضرش"
+                    Surface(
+                        onClick = { onChangeStatus(AttendanceStatus.PRESENT) },
+                        color = if (currentStatus == AttendanceStatus.PRESENT) {
+                            extColors.onlineGreen
+                        } else {
+                            extColors.onlineGreen.copy(alpha = 0.12f)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, extColors.onlineGreen.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("summary_set_present_${student.id}")
+                    ) {
+                        Text(
+                            text = presentLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (currentStatus == AttendanceStatus.PRESENT) Color.White else extColors.onlineGreen,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = { onChangeStatus(AttendanceStatus.ISSUE) },
+                        color = if (currentStatus == AttendanceStatus.ISSUE) {
+                            extColors.offlineAmber
+                        } else {
+                            extColors.offlineAmber.copy(alpha = 0.12f)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, extColors.offlineAmber.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("summary_set_issue_${student.id}")
+                    ) {
+                        Text(
+                            text = "⚠ مشكلة",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (currentStatus == AttendanceStatus.ISSUE) Color.White else extColors.offlineAmber,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
+                        )
+                    }
+
+                    Surface(
+                        onClick = { onChangeStatus(AttendanceStatus.ABSENT) },
+                        color = if (currentStatus == AttendanceStatus.ABSENT) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("summary_set_absent_${student.id}")
+                    ) {
+                        Text(
+                            text = absentLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = if (currentStatus == AttendanceStatus.ABSENT) Color.White else MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
                         )
                     }
                 }
@@ -3455,7 +3472,7 @@ private fun WhiteTunicGroupSeparatorCard(
                     border = BorderStroke(1.dp, tunicAccent.copy(alpha = 0.45f))
                 ) {
                     Text(
-                        text = "كارت فاصل أطفال التونية • $modeTitle",
+                        text = "تنبيه: مجموعة الشمامسة (لابسي التونية) • $modeTitle",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = tunicAccent,
@@ -3466,7 +3483,7 @@ private fun WhiteTunicGroupSeparatorCard(
                 Spacer(modifier = Modifier.height(10.dp))
 
                 Text(
-                    text = "مجموعة أطفال التونية (الجلابية البيضاء)",
+                    text = "مجموعة الشمامسة — أطفال التونية (الجلابية البيضاء)",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.ExtraBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -3476,7 +3493,7 @@ private fun WhiteTunicGroupSeparatorCard(
                 Spacer(modifier = Modifier.height(6.dp))
 
                 Text(
-                    text = "تم الانتهاء من باقي الفصل — المتبقي الآن ${tunicStudents.size} من الأطفال لابسي التونية في آخر الطابور:",
+                    text = "تم الانتهاء من باقي الفصل — المتبقي الآن ${tunicStudents.size} من الشمامسة (لابسي التونية) في آخر المجموعة:",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontWeight = FontWeight.SemiBold,

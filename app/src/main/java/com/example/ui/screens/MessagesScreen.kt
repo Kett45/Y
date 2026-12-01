@@ -196,7 +196,9 @@ fun MessagesScreen(
     onAddChildComment: (Student, String) -> Unit = { _, _ -> },
     onAddMemorizationNote: (Student, String, Boolean) -> Unit = { _, _, _ -> },
     onAwardCard: (Student, CardType) -> Unit = { _, _ -> },
-    onDeleteChildNote: (ChildNote) -> Unit = {}
+    onDeleteChildNote: (ChildNote) -> Unit = {},
+    onResumeAttendanceReport: (reportTypeKey: String) -> Unit = {},
+    onResumeVisitationReport: (scopeLabel: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var showNewDmPickerDialog by rememberSaveable { mutableStateOf(false) }
@@ -241,7 +243,9 @@ fun MessagesScreen(
                 onAddChildComment = onAddChildComment,
                 onAddMemorizationNote = onAddMemorizationNote,
                 onAwardCard = onAwardCard,
-                onDeleteChildNote = onDeleteChildNote
+                onDeleteChildNote = onDeleteChildNote,
+                onResumeAttendanceReport = onResumeAttendanceReport,
+                onResumeVisitationReport = onResumeVisitationReport
             )
         } else {
             ConversationsListView(
@@ -1263,7 +1267,9 @@ private fun ChatConversationView(
     onAddChildComment: (Student, String) -> Unit = { _, _ -> },
     onAddMemorizationNote: (Student, String, Boolean) -> Unit = { _, _, _ -> },
     onAwardCard: (Student, CardType) -> Unit = { _, _ -> },
-    onDeleteChildNote: (ChildNote) -> Unit = {}
+    onDeleteChildNote: (ChildNote) -> Unit = {},
+    onResumeAttendanceReport: (reportTypeKey: String) -> Unit = {},
+    onResumeVisitationReport: (scopeLabel: String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1627,7 +1633,9 @@ private fun ChatConversationView(
                                             if (!msg.isDeleted) {
                                                 messagePendingForward = msg
                                             }
-                                        }
+                                        },
+                                        onResumeAttendanceReport = onResumeAttendanceReport,
+                                        onResumeVisitationReport = onResumeVisitationReport
                                     )
                                 } else {
                                     TelegramStyleMessageBubble(
@@ -2898,7 +2906,8 @@ private enum class ReportChildCategory {
     ABSENT,
     NO_CARD,
     ISSUE,
-    DIFF
+    DIFF,
+    UNRECORDED
 }
 
 private data class ParsedAttendanceChildEntry(
@@ -2925,7 +2934,8 @@ private data class ParsedAttendanceChatReport(
     val reportTypeLabel: String = "",
     val reportIcon: String = "",
     val reportColorKey: String = "",
-    val diffAgainstServantName: String = ""
+    val diffAgainstServantName: String = "",
+    val isV3ExplicitReport: Boolean = false
 )
 
 private data class OrderedReportBlockSection(
@@ -2936,7 +2946,8 @@ private data class OrderedReportBlockSection(
     val presentCount: Int,
     val absentCount: Int,
     val noCardCount: Int,
-    val issueCount: Int
+    val issueCount: Int,
+    val unrecordedCount: Int = 0
 )
 
 private enum class VisitationReportChildKind {
@@ -3339,7 +3350,8 @@ private fun parseAttendanceSystemMessage(
                 reportTypeLabel = reportTypeLabel,
                 reportIcon = reportIcon,
                 reportColorKey = reportColorKey,
-                diffAgainstServantName = diffAgainstServant
+                diffAgainstServantName = diffAgainstServant,
+                isV3ExplicitReport = trimmed.startsWith(ChatMessage.ATTENDANCE_REPORT_V3_PREFIX)
             )
         }
     }
@@ -3480,7 +3492,8 @@ private fun VisitationReportCard(
     report: ParsedVisitationChatReport,
     blocks: List<ServantBlock>,
     onInspectStudentPhoto: (Student, String) -> Unit,
-    onRequestForward: () -> Unit
+    onRequestForward: () -> Unit,
+    onResumeVisitationReport: (scopeLabel: String) -> Unit = {}
 ) {
     val extColors = LocalKamExtendedColors.current
     val visitationAccent = KamSemanticColors.NotificationVisitation
@@ -3779,6 +3792,28 @@ private fun VisitationReportCard(
                 grandTotalAccent = visitationAccent
             )
 
+            // Action Button: Resume Visitation Task when there are follow-up or unvisited children
+            if (photoAlertEntries.isNotEmpty()) {
+                Button(
+                    onClick = { onResumeVisitationReport(report.scopeLabel) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = visitationAccent,
+                        contentColor = Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 44.dp)
+                        .testTag("resume_visitation_report_button_${message.id}")
+                ) {
+                    Text(
+                        text = "▶️ استكمال المهمة (متبقي ${photoAlertEntries.size} طفل)",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+            }
+
             // Timestamp footer
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3802,7 +3837,9 @@ private fun SystemMessageCenteredPill(
     blocks: List<ServantBlock> = emptyList(),
     customCardConfig: CustomCardConfig = CustomCardConfig(),
     onInspectStudentPhoto: (Student, String) -> Unit,
-    onRequestForward: () -> Unit = {}
+    onRequestForward: () -> Unit = {},
+    onResumeAttendanceReport: (reportTypeKey: String) -> Unit = {},
+    onResumeVisitationReport: (scopeLabel: String) -> Unit = {}
 ) {
     // 1. Check Merged Live Visitation Report ([VISITATION_V1]) first
     val parsedVisitationReport = remember(message.displayText, students) {
@@ -3814,7 +3851,8 @@ private fun SystemMessageCenteredPill(
             report = parsedVisitationReport,
             blocks = blocks,
             onInspectStudentPhoto = onInspectStudentPhoto,
-            onRequestForward = onRequestForward
+            onRequestForward = onRequestForward,
+            onResumeVisitationReport = onResumeVisitationReport
         )
         return
     }
@@ -4268,9 +4306,18 @@ private fun SystemMessageCenteredPill(
     val orderedBlockSections = remember(parsedReport, blocks, students) {
         buildOrderedReportBlockSections(parsedReport, blocks, students)
     }
+    val unrecordedEntries = remember(orderedBlockSections) {
+        orderedBlockSections.flatMap { sec ->
+            sec.entries.filter { it.category == ReportChildCategory.UNRECORDED }
+        }
+    }
     val presentCount = remember(orderedBlockSections, parsedReport) {
         val fromSections = orderedBlockSections.sumOf { it.presentCount }
-        if (fromSections > 0) fromSections else (parsedReport.presentEntries.size.takeIf { it > 0 } ?: parsedReport.presentNames.size)
+        if (fromSections > 0 || parsedReport.isV3ExplicitReport) {
+            fromSections
+        } else {
+            parsedReport.presentEntries.size.takeIf { it > 0 } ?: parsedReport.presentNames.size
+        }
     }
     val absentCount = parsedReport.absentEntries.size
     val noCardCount = parsedReport.noCardEntries.size
@@ -4349,6 +4396,7 @@ private fun SystemMessageCenteredPill(
 
             // 2. Block-by-Block Ordered List (Block 1 -> Block 2 -> ...)
             for (section in orderedBlockSections) {
+                if (section.entries.none { it.category != ReportChildCategory.UNRECORDED }) continue
                 val blockAccent = if (!section.blockColorHex.isNullOrBlank()) {
                     KamSemanticColors.blockColor(section.blockColorHex)
                 } else {
@@ -4417,8 +4465,9 @@ private fun SystemMessageCenteredPill(
                             }
                         }
 
-                        // Students strictly ordered by studentNumber inside this block
-                        for (entry in section.entries) {
+                        // Students strictly ordered by studentNumber inside this block (only recorded entries; unrecorded shown in dedicated section below)
+                        val recordedSectionEntries = section.entries.filter { it.category != ReportChildCategory.UNRECORDED }
+                        for (entry in recordedSectionEntries) {
                             if (entry.category == ReportChildCategory.PRESENT) {
                                 val numLabel = if (entry.studentNumber > 0L) "${entry.studentNumber} -" else "•"
                                 Row(
@@ -4476,6 +4525,7 @@ private fun SystemMessageCenteredPill(
                                     ReportChildCategory.ISSUE -> extColors.offlineAmber to "مشكلة"
                                     ReportChildCategory.DIFF -> KamSemanticColors.NotificationCardConflict to "اختلاف"
                                     ReportChildCategory.PRESENT -> extColors.onlineGreen to "حاضر"
+                                    ReportChildCategory.UNRECORDED -> MaterialTheme.colorScheme.outline to "لم يُسجل"
                                 }
                                 val displayNote = when {
                                     entry.category == ReportChildCategory.NO_CARD && entry.note == "ما خدش كارت" -> ""
@@ -4594,12 +4644,69 @@ private fun SystemMessageCenteredPill(
                 }
             }
 
+            // 2.5 Dedicated Section for Remaining Unrecorded Children + Direct Resume Button
+            if (unrecordedEntries.isNotEmpty()) {
+                Surface(
+                    color = extColors.offlineAmber.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.2.dp, extColors.offlineAmber.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("report_unrecorded_section_${message.id}")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "⏳ باقون لم يتم تسجيلهم بعد (${unrecordedEntries.size} طفل):",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = extColors.offlineAmber
+                        )
+                        val previewNames = unrecordedEntries.take(8).joinToString(" • ") { entry ->
+                            if (entry.studentNumber > 0L) "#${entry.studentNumber} ${entry.studentName}" else entry.studentName
+                        }
+                        val moreCount = (unrecordedEntries.size - 8).coerceAtLeast(0)
+                        Text(
+                            text = if (moreCount > 0) "$previewNames ... (+$moreCount آخرين)" else previewNames,
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.5.sp, lineHeight = 16.sp),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            onClick = {
+                                onResumeAttendanceReport(parsedReport.reportTypeKey.ifBlank { "ATTENDANCE" })
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = reportHeaderColor,
+                                contentColor = Color.White
+                            ),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 42.dp)
+                                .testTag("resume_attendance_report_button_${message.id}")
+                        ) {
+                            Text(
+                                text = "▶️ استكمال التقرير (متبقي ${unrecordedEntries.size} طفل)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
             // 3. Compact Bottom Summary: Attendance Count, Absence Count (+ Troublemakers if any) & Time
             AttendanceReportBottomSummaryFooter(
                 presentCount = presentCount,
                 troublemakerCount = troublemakerCount,
                 absentCount = absentCount,
                 noCardCount = noCardCount,
+                unrecordedCount = unrecordedEntries.size,
                 isCardReport = isCardReport,
                 servantName = parsedReport.servantName,
                 registrationTypeLabel = effectiveTypeLabel,
@@ -4632,11 +4739,17 @@ private fun buildOrderedReportBlockSections(
         byStudentId[entry.student.id] = entry
     }
 
-    // Ensure the full classroom list from the Home Screen is represented in its exact order
-    // (covers reports where PL|/PID| was truncated by message length limit or legacy reports)
+    // Classify remaining students in the classroom who were not in the report payload:
+    // In V3 reports (or any report that explicitly lists present entries), remaining students are UNRECORDED (never assumed PRESENT!).
     if (students.isNotEmpty()) {
+        val hasExplicitPresentList = report.isV3ExplicitReport || report.presentEntries.isNotEmpty() || report.presentNames.isNotEmpty()
         val reportedBlocks = byStudentId.values.map { it.student.blockId }.toSet()
-        val includeAllBlocks = reportedBlocks.size > 1 || report.presentEntries.isNotEmpty() || report.presentNames.isNotEmpty()
+        val includeAllBlocks = hasExplicitPresentList || reportedBlocks.size > 1
+        val fallbackCategory = if (hasExplicitPresentList) {
+            ReportChildCategory.UNRECORDED
+        } else {
+            ReportChildCategory.PRESENT
+        }
         for (stu in students) {
             if (!byStudentId.containsKey(stu.id) && (includeAllBlocks || stu.blockId in reportedBlocks)) {
                 byStudentId[stu.id] = ParsedAttendanceChildEntry(
@@ -4644,7 +4757,7 @@ private fun buildOrderedReportBlockSections(
                     studentNumber = stu.studentNumber,
                     studentName = stu.name,
                     status = AttendanceStatus.PRESENT,
-                    category = ReportChildCategory.PRESENT
+                    category = fallbackCategory
                 )
             }
         }
@@ -4668,19 +4781,38 @@ private fun buildOrderedReportBlockSections(
     val result = mutableListOf<OrderedReportBlockSection>()
     for (blk in sortedBlocks) {
         val list = grouped[blk.id].orEmpty().sortedWith(entryOrderComparator)
-        if (list.isNotEmpty()) {
+        val recordedCount = list.count { it.category != ReportChildCategory.UNRECORDED }
+        if (list.isNotEmpty() && (recordedCount > 0 || byStudentId.values.all { it.category == ReportChildCategory.UNRECORDED })) {
             val cleanServant = blk.servantName.trim().ifBlank { "خادم" }
             val title = if (cleanServant.startsWith("بلوك")) cleanServant else "بلوك $cleanServant"
             result.add(
                 OrderedReportBlockSection(
                     blockId = blk.id,
-                    blockTitle = "$title (${list.size})",
+                    blockTitle = "$title ($recordedCount)",
                     blockColorHex = blk.colorHex,
                     entries = list,
                     presentCount = list.count { it.category == ReportChildCategory.PRESENT },
                     absentCount = list.count { it.category == ReportChildCategory.ABSENT },
                     noCardCount = list.count { it.category == ReportChildCategory.NO_CARD },
-                    issueCount = list.count { it.category == ReportChildCategory.ISSUE }
+                    issueCount = list.count { it.category == ReportChildCategory.ISSUE },
+                    unrecordedCount = list.count { it.category == ReportChildCategory.UNRECORDED }
+                )
+            )
+        } else if (list.isNotEmpty()) {
+            // Keep unrecorded entries accessible for the unrecorded summary section even if block has 0 recorded
+            val cleanServant = blk.servantName.trim().ifBlank { "خادم" }
+            val title = if (cleanServant.startsWith("بلوك")) cleanServant else "بلوك $cleanServant"
+            result.add(
+                OrderedReportBlockSection(
+                    blockId = blk.id,
+                    blockTitle = "$title (0)",
+                    blockColorHex = blk.colorHex,
+                    entries = list,
+                    presentCount = 0,
+                    absentCount = 0,
+                    noCardCount = 0,
+                    issueCount = 0,
+                    unrecordedCount = list.size
                 )
             )
         }
@@ -4688,16 +4820,18 @@ private fun buildOrderedReportBlockSections(
 
     val unassigned = grouped[""].orEmpty().sortedWith(entryOrderComparator)
     if (unassigned.isNotEmpty()) {
+        val recordedCount = unassigned.count { it.category != ReportChildCategory.UNRECORDED }
         result.add(
             OrderedReportBlockSection(
                 blockId = "unassigned",
-                blockTitle = "بدون بلوك (${unassigned.size})",
+                blockTitle = "بدون بلوك ($recordedCount)",
                 blockColorHex = null,
                 entries = unassigned,
                 presentCount = unassigned.count { it.category == ReportChildCategory.PRESENT },
                 absentCount = unassigned.count { it.category == ReportChildCategory.ABSENT },
                 noCardCount = unassigned.count { it.category == ReportChildCategory.NO_CARD },
-                issueCount = unassigned.count { it.category == ReportChildCategory.ISSUE }
+                issueCount = unassigned.count { it.category == ReportChildCategory.ISSUE },
+                unrecordedCount = unassigned.count { it.category == ReportChildCategory.UNRECORDED }
             )
         )
     }
@@ -4711,6 +4845,7 @@ private fun AttendanceReportBottomSummaryFooter(
     troublemakerCount: Int,
     absentCount: Int,
     noCardCount: Int,
+    unrecordedCount: Int = 0,
     isCardReport: Boolean,
     servantName: String,
     registrationTypeLabel: String,
@@ -4781,6 +4916,21 @@ private fun AttendanceReportBottomSummaryFooter(
                     ) {
                         Text(
                             text = "⚠️ مشاغب: $troublemakerCount",
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            fontWeight = FontWeight.ExtraBold,
+                            color = extColors.offlineAmber,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.5.dp)
+                        )
+                    }
+                }
+
+                if (unrecordedCount > 0) {
+                    Surface(
+                        color = extColors.offlineAmber.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(7.dp)
+                    ) {
+                        Text(
+                            text = "⏳ لم يُسجّل: $unrecordedCount",
                             style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
                             fontWeight = FontWeight.ExtraBold,
                             color = extColors.offlineAmber,

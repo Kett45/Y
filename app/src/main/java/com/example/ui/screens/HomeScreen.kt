@@ -169,11 +169,29 @@ fun HomeScreen(
     onDeleteChildNote: (ChildNote) -> Unit = {},
     homeResetSignal: Int = 0,
     onRefresh: () -> Unit = {},
-    onSubPageActiveChange: (Boolean) -> Unit = {}
+    onSubPageActiveChange: (Boolean) -> Unit = {},
+    openSmartAttendanceModeRequest: String? = null,
+    onConsumeSmartAttendanceModeRequest: () -> Unit = {}
 ) {
     val localCollapsedOverrides = remember { mutableStateMapOf<String, Boolean>() }
     var showLeaderboardExpanded by rememberSaveable { mutableStateOf(false) }
     var showSmartAttendanceScreen by rememberSaveable { mutableStateOf(false) }
+    var pendingSmartAttendanceModeOverride by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(openSmartAttendanceModeRequest) {
+        val req = openSmartAttendanceModeRequest
+        if (!req.isNullOrBlank()) {
+            val normalizedModeKey = when {
+                req == "ATTENDANCE" -> "__NORMAL_ATTENDANCE__"
+                req.startsWith("CARD:") -> req.removePrefix("CARD:")
+                else -> req
+            }
+            pendingSmartAttendanceModeOverride = normalizedModeKey
+            showLeaderboardExpanded = false
+            showSmartAttendanceScreen = true
+            onConsumeSmartAttendanceModeRequest()
+        }
+    }
 
     // Dialog & Sheet states
     var showAddMenuDialog by rememberSaveable { mutableStateOf(false) }
@@ -349,6 +367,9 @@ fun HomeScreen(
             SmartAttendanceScreen(
                 state = state,
                 currentUserId = currentUserId,
+                initialModeKeyOverride = pendingSmartAttendanceModeOverride,
+                onConsumeInitialModeKeyOverride = { pendingSmartAttendanceModeOverride = null },
+                onUpdateStudent = onUpdateStudent,
                 onAwardCard = onAwardCard,
                 onUndoCardEvent = onUndoCardEvent,
                 onClose = { showSmartAttendanceScreen = false }

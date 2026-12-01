@@ -123,7 +123,8 @@ private fun formatMergedVisitationSystemMessage(
     weekKey: String,
     servantName: String,
     scopeLabel: String,
-    decisions: List<VisitationSwipeDecision>
+    decisions: List<VisitationSwipeDecision>,
+    allBlockStudents: List<Student> = emptyList()
 ): String {
     if (decisions.isEmpty()) return ""
     // Keep latest decision per student while preserving chronological / numeric clarity
@@ -134,6 +135,17 @@ private fun formatMergedVisitationSystemMessage(
         }
     }
     if (latestByStudentId.isEmpty()) return ""
+
+    for (stu in allBlockStudents) {
+        if (stu.id.isNotBlank() && !latestByStudentId.containsKey(stu.id)) {
+            latestByStudentId[stu.id] = VisitationSwipeDecision(
+                student = stu,
+                status = null,
+                noteText = "",
+                isSkipped = true
+            )
+        }
+    }
 
     fun clean(raw: String): String =
         raw.replace("|", " ").replace("\n", " ").replace("\r", " ").trim()
@@ -209,6 +221,8 @@ fun VisitationSwipeScreen(
     onRecordVisitation: (student: Student, status: VisitationStatus, noteText: String, notifyGroup: Boolean) -> Unit,
     onUpdateStudent: (student: Student, newName: String, newNumber: Int, newBlockId: String) -> Unit = { _, _, _, _ -> },
     onDeleteNote: (ChildNote) -> Unit = {},
+    initialScopeRequest: String? = null,
+    onConsumeInitialScopeRequest: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -269,20 +283,112 @@ fun VisitationSwipeScreen(
         mutableStateOf<String?>(null)
     }
 
-    var currentIndex by rememberSaveable(activeBlockIds.toString(), blockStudents.size) {
-        mutableIntStateOf(0)
-    }
     val sessionDecisions = remember { mutableStateListOf<VisitationSwipeDecision>() }
+    val skippedStudentIds = remember { mutableStateListOf<String>() }
+    val deletedCurrentWeekStudentIds = remember { mutableStateListOf<String>() }
+    var showSummaryView by rememberSaveable(activeBlockIds.toString()) {
+        mutableStateOf(false)
+    }
+    var resumeFollowupMode by rememberSaveable(activeBlockIds.toString()) {
+        mutableStateOf(false)
+    }
+
+    val visitationNotes = remember(state.childNotes, blockStudents) {
+        val ownStudentIds = blockStudents.map { it.id }.toSet()
+        state.childNotes.filter { note ->
+            note.noteType == ChildNoteType.VISITATION && note.studentId in ownStudentIds
+        }
+    }
+
+    // Active week recorded decisions (persisted in state.childNotes for activeWeekKey + current session decisions)
+    val recordedDecisionsByStudentId = remember(
+        visitationNotes,
+        activeWeekKey,
+        sessionDecisions.toList(),
+        deletedCurrentWeekStudentIds.toList(),
+        blockStudents
+    ) {
+        val studentById = blockStudents.associateBy { it.id }
+        val map = LinkedHashMap<String, VisitationSwipeDecision>()
+        // Oldest to newest from persisted activeWeekKey notes
+        visitationNotes
+            .filter { note ->
+                note.studentId !in deletedCurrentWeekStudentIds &&
+                    (note.effectiveTimeMillis <= 0L ||
+                        SaturdayCalendarHelper.currentWeekKey(
+                            java.util.Calendar.getInstance().apply { timeInMillis = note.effectiveTimeMillis }
+                        ) == activeWeekKey)
+            }
+            .sortedBy { it.effectiveTimeMillis }
+            .forEach { note ->
+                val stu = studentById[note.studentId] ?: return@forEach
+                val st = VisitationStatus.fromId(note.status)
+                map[stu.id] = VisitationSwipeDecision(
+                    student = stu,
+                    status = st,
+                    noteText = note.text,
+                    isSkipped = false
+                )
+            }
+        // Session decisions override
+        sessionDecisions.forEach { dec ->
+            if (!dec.isSkipped && dec.status != null && dec.student.id !in deletedCurrentWeekStudentIds) {
+                map[dec.student.id] = dec
+            }
+        }
+        map
+    }
+
+    // Remaining queue: unrecorded students (or follow-up students when resumeFollowupMode is active),
+    // with skipped students wrapped around to the end of the group!
+    val remainingStudentsQueue = remember(
+        blockStudents,
+        recordedDecisionsByStudentId,
+        skippedStudentIds.toList(),
+        resumeFollowupMode
+    ) {
+        val uncompleted = blockStudents.filter { stu ->
+            val rec = recordedDecisionsByStudentId[stu.id]
+            rec == null || (resumeFollowupMode && rec.status == VisitationStatus.FOLLOWUP)
+        }
+        val (skipped, notSkipped) = uncompleted.partition { it.id in skippedStudentIds }
+        val skippedOrderMap = skippedStudentIds.withIndex().associate { it.value to it.index }
+        notSkipped + skipped.sortedBy { skippedOrderMap[it.id] ?: Int.MAX_VALUE }
+    }
+
+    // Handle external "▶️ استكمال المهمة" request from group chat report
+    LaunchedEffect(initialScopeRequest, state.blocks, blockStudents.size) {
+        val reqScope = initialScopeRequest ?: return@LaunchedEffect
+        if (state.isAdmin && reqScope.isNotBlank()) {
+            val matchedBlock = state.blocks.firstOrNull { blk ->
+                blk.servantName.isNotBlank() && reqScope.contains(blk.servantName)
+            }
+            if (matchedBlock != null) {
+                selectedAdminBlockFilter = matchedBlock.id
+            }
+        }
+        val hasUnrecorded = blockStudents.any { !recordedDecisionsByStudentId.containsKey(it.id) }
+        resumeFollowupMode = !hasUnrecorded && blockStudents.any {
+            recordedDecisionsByStudentId[it.id]?.status == VisitationStatus.FOLLOWUP
+        }
+        showSummaryView = false
+        onConsumeInitialScopeRequest()
+    }
 
     fun syncLiveVisitationGroupReport() {
         if (groupId.isBlank()) return
-        val snapshot = sessionDecisions.toList()
+        val combinedDecisions = buildList {
+            addAll(recordedDecisionsByStudentId.values)
+            addAll(sessionDecisions.filter { it.isSkipped && !recordedDecisionsByStudentId.containsKey(it.student.id) })
+        }
+        if (combinedDecisions.isEmpty()) return
         val scopeLabel = activeBlocks.joinToString(" • ") { it.servantName }
         val reportText = formatMergedVisitationSystemMessage(
             weekKey = activeWeekKey,
             servantName = servantDisplayName,
             scopeLabel = scopeLabel,
-            decisions = snapshot
+            decisions = combinedDecisions,
+            allBlockStudents = blockStudents
         )
         if (reportText.isBlank()) return
         val targetGroupId = groupId
@@ -317,12 +423,8 @@ fun VisitationSwipeScreen(
     }
 
     // Preload ONLY visible child + next 1 child (Smart Local Images Rule)
-    val upcomingStudents = remember(blockStudents, currentIndex) {
-        if (currentIndex in blockStudents.indices) {
-            blockStudents.subList(currentIndex, minOf(currentIndex + 2, blockStudents.size))
-        } else {
-            emptyList()
-        }
+    val upcomingStudents = remember(remainingStudentsQueue) {
+        remainingStudentsQueue.take(2)
     }
     LaunchedEffect(upcomingStudents) {
         if (upcomingStudents.isNotEmpty()) {
@@ -340,15 +442,8 @@ fun VisitationSwipeScreen(
     var editNameStudent by remember { mutableStateOf<Student?>(null) }
     var editNameDraft by remember { mutableStateOf("") }
 
-    val visitationNotes = remember(state.childNotes, blockStudents) {
-        val ownStudentIds = blockStudents.map { it.id }.toSet()
-        state.childNotes.filter { note ->
-            note.noteType == ChildNoteType.VISITATION && note.studentId in ownStudentIds
-        }
-    }
-
-    val visitedCount = sessionDecisions.count { !it.isSkipped && it.status == VisitationStatus.VISITED }
-    val followupCount = sessionDecisions.count { !it.isSkipped && it.status == VisitationStatus.FOLLOWUP }
+    val visitedCount = recordedDecisionsByStudentId.values.count { it.status == VisitationStatus.VISITED }
+    val followupCount = recordedDecisionsByStudentId.values.count { it.status == VisitationStatus.FOLLOWUP }
 
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
@@ -363,25 +458,35 @@ fun VisitationSwipeScreen(
             VisitationStatus.FOLLOWUP -> "يحتاج متابعة وافتقاد خلال الأسبوع 🔔"
         }
         val finalNote = noteText.trim().ifBlank { defaultText }
+        deletedCurrentWeekStudentIds.remove(student.id)
+        skippedStudentIds.remove(student.id)
+        sessionDecisions.removeAll { it.student.id == student.id }
         sessionDecisions.add(VisitationSwipeDecision(student, status, finalNote, isSkipped = false))
+        if (resumeFollowupMode && status == VisitationStatus.FOLLOWUP) {
+            // Move to end of remaining follow-up queue so servant advances to the next child
+            skippedStudentIds.add(student.id)
+        }
         // Record visitation note in Firestore WITHOUT spamming individual cards in group chat;
         // instead, live-update ONE merged [VISITATION_V1] report message in the group chat.
         onRecordVisitation(student, status, finalNote, false)
         syncLiveVisitationGroupReport()
-        currentIndex = (currentIndex + 1).coerceAtMost(blockStudents.size)
     }
 
     fun handleSkipStudent(student: Student) {
-        sessionDecisions.add(
-            VisitationSwipeDecision(
-                student = student,
-                status = null,
-                noteText = "",
-                isSkipped = true
+        skippedStudentIds.remove(student.id)
+        skippedStudentIds.add(student.id)
+        if (!recordedDecisionsByStudentId.containsKey(student.id)) {
+            sessionDecisions.removeAll { it.student.id == student.id && it.isSkipped }
+            sessionDecisions.add(
+                VisitationSwipeDecision(
+                    student = student,
+                    status = null,
+                    noteText = "",
+                    isSkipped = true
+                )
             )
-        )
+        }
         syncLiveVisitationGroupReport()
-        currentIndex = (currentIndex + 1).coerceAtMost(blockStudents.size)
     }
 
     val extColors = LocalKamExtendedColors.current
@@ -498,26 +603,19 @@ fun VisitationSwipeScreen(
                                 )
                             }
 
-                            if (sessionDecisions.isNotEmpty()) {
-                                IconButton(
-                                    onClick = {
-                                        if (sessionDecisions.isNotEmpty() && currentIndex > 0) {
-                                            sessionDecisions.removeAt(sessionDecisions.lastIndex)
-                                            currentIndex = (currentIndex - 1).coerceAtLeast(0)
-                                            if (sessionDecisions.isNotEmpty()) {
-                                                syncLiveVisitationGroupReport()
-                                            }
-                                        }
-                                    },
-                                    modifier = Modifier
-                                        .size(32.dp)
-                                        .testTag("visitation_undo_button")
+                            if (recordedDecisionsByStudentId.isNotEmpty() || visitationNotes.isNotEmpty()) {
+                                Surface(
+                                    onClick = { showSummaryView = !showSummaryView },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = if (showSummaryView) visitationAccent else visitationAccent.copy(alpha = 0.14f),
+                                    modifier = Modifier.testTag("visitation_toggle_summary_button")
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                                        contentDescription = "تراجع",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(18.dp)
+                                    Text(
+                                        text = if (showSummaryView) "السحب" else "السجلات",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (showSummaryView) Color.White else visitationAccent,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -540,7 +638,7 @@ fun VisitationSwipeScreen(
                                     color = if (isOwnSelected) visitationAccent else visitationAccent.copy(alpha = 0.10f),
                                     modifier = Modifier.clickable {
                                         selectedAdminBlockFilter = "OWN"
-                                        currentIndex = 0
+                                        showSummaryView = false
                                     }
                                 ) {
                                     Text(
@@ -558,7 +656,7 @@ fun VisitationSwipeScreen(
                                 color = if (isAllSelected) visitationAccent else visitationAccent.copy(alpha = 0.10f),
                                 modifier = Modifier.clickable {
                                     selectedAdminBlockFilter = "ALL"
-                                    currentIndex = 0
+                                    showSummaryView = false
                                 }
                             ) {
                                 Text(
@@ -577,7 +675,7 @@ fun VisitationSwipeScreen(
                                     color = if (isSelected) blkColor else blkColor.copy(alpha = 0.12f),
                                     modifier = Modifier.clickable {
                                         selectedAdminBlockFilter = blk.id
-                                        currentIndex = 0
+                                        showSummaryView = false
                                     }
                                 ) {
                                     Text(
@@ -678,11 +776,12 @@ fun VisitationSwipeScreen(
                         )
                     }
                 }
-            } else if (currentIndex < blockStudents.size) {
-                val currentStudent = blockStudents[currentIndex]
+            } else if (!showSummaryView && remainingStudentsQueue.isNotEmpty()) {
+                val currentStudent = remainingStudentsQueue.first()
                 val studentBlock = state.blocks.firstOrNull { it.id == currentStudent.blockId }
                 val studentBlockColor = KamSemanticColors.blockColor(studentBlock?.colorHex ?: "#8B5CF6")
-                val progress = ((currentIndex + 1).toFloat() / blockStudents.size.toFloat()).coerceIn(0f, 1f)
+                val completedCount = (blockStudents.size - remainingStudentsQueue.size).coerceAtLeast(0)
+                val progress = ((completedCount + 1).toFloat() / blockStudents.size.toFloat()).coerceIn(0f, 1f)
 
                 var largePhoto by remember(currentStudent.id, currentStudent.effectiveAvatarKey) {
                     mutableStateOf(StudentAvatarImageHelper.getCachedLargeAttendancePhoto(currentStudent))
@@ -913,7 +1012,7 @@ fun VisitationSwipeScreen(
                                 border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
                             ) {
                                 Text(
-                                    text = "بلوك ${studentBlock?.servantName ?: "بلوكي"} • ${currentIndex + 1}/${blockStudents.size}",
+                                    text = "بلوك ${studentBlock?.servantName ?: "بلوكي"} • المتبقي ${remainingStudentsQueue.size}/${blockStudents.size}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
@@ -1171,7 +1270,8 @@ fun VisitationSwipeScreen(
                     }
                 }
             } else {
-                // Completed Visitation Session Summary + History
+                // Completed or Paused Visitation Session Summary + Records Editor (صفحة السجلات)
+                val remainingCount = remainingStudentsQueue.size
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1196,12 +1296,16 @@ fun VisitationSwipeScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "اكتملت جولة الافتقاد لأطفال بلوكك!",
+                                    text = if (remainingCount > 0) {
+                                        "سجلات الافتقاد (متبقي $remainingCount طفل)"
+                                    } else {
+                                        "اكتملت جولة الافتقاد لأطفال بلوكك!"
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "تم تحديث تقرير الافتقاد المجمّع في جروب الخدام تلقائياً ✓",
+                                    text = "يمكنك تعديل حالة أي طفل أو حذفه من السجلات بالأسفل، ويتم تحديث التقرير في الشات تلقائياً ✓",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -1209,8 +1313,12 @@ fun VisitationSwipeScreen(
                             FilledTonalButton(
                                 onClick = {
                                     sessionDecisions.clear()
+                                    skippedStudentIds.clear()
+                                    deletedCurrentWeekStudentIds.clear()
+                                    deletedCurrentWeekStudentIds.addAll(blockStudents.map { it.id })
+                                    resumeFollowupMode = false
+                                    showSummaryView = false
                                     liveVisitationMsgId = null
-                                    currentIndex = 0
                                 },
                                 modifier = Modifier.testTag("visitation_restart_session_button")
                             ) {
@@ -1224,15 +1332,50 @@ fun VisitationSwipeScreen(
                             }
                         }
 
+                        if (remainingCount > 0) {
+                            Button(
+                                onClick = { showSummaryView = false },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = visitationAccent,
+                                    contentColor = Color.White
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("visitation_resume_remaining_button")
+                            ) {
+                                Text(
+                                    text = "▶️ استكمال المهمة (متبقي $remainingCount طفل)",
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        } else if (followupCount > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    resumeFollowupMode = true
+                                    showSummaryView = false
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("visitation_resume_followup_button")
+                            ) {
+                                Text(
+                                    text = "▶️ استكمال متابعة الأطفال المحتاجين متابعة ($followupCount)",
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+
                         HorizontalDivider()
 
                         Text(
-                            text = "سجل الافتقاد الأخير لأطفال بلوكك (${visitationNotes.size})",
+                            text = "سجل الافتقاد لأطفال بلوكك (${visitationNotes.size})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
 
-                        if (visitationNotes.isEmpty()) {
+                        if (visitationNotes.isEmpty() && recordedDecisionsByStudentId.isEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -1262,6 +1405,8 @@ fun VisitationSwipeScreen(
                                     } else {
                                         KamSemanticColors.onlineIndicator
                                     }
+                                    val matchedStudent = blockStudents.firstOrNull { it.id == note.studentId }
+                                    val canModify = state.isAdmin || note.authorUid.isBlank() || note.authorUid == currentUserId
                                     Surface(
                                         shape = RoundedCornerShape(14.dp),
                                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
@@ -1273,66 +1418,140 @@ fun VisitationSwipeScreen(
                                                 shape = RoundedCornerShape(14.dp)
                                             )
                                     ) {
-                                        Row(
+                                        Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(12.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Column(
-                                                modifier = Modifier.weight(1f),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Row(
-                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                    verticalAlignment = Alignment.CenterVertically
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                                 ) {
-                                                    Text(
-                                                        text = note.studentName,
-                                                        style = MaterialTheme.typography.bodyMedium,
-                                                        fontWeight = FontWeight.Bold
-                                                    )
-                                                    Surface(
-                                                        shape = RoundedCornerShape(999.dp),
-                                                        color = statusColor.copy(alpha = 0.16f)
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
                                                     ) {
                                                         Text(
-                                                            text = if (visStatus == VisitationStatus.FOLLOWUP) {
-                                                                "محتاج متابعة 🔔"
-                                                            } else {
-                                                                "تم افتقاده ✓"
-                                                            },
-                                                            style = MaterialTheme.typography.labelSmall,
-                                                            color = statusColor,
-                                                            fontWeight = FontWeight.Bold,
-                                                            modifier = Modifier.padding(
-                                                                horizontal = 8.dp,
-                                                                vertical = 2.dp
+                                                            text = note.studentName,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = statusColor.copy(alpha = 0.16f)
+                                                        ) {
+                                                            Text(
+                                                                text = if (visStatus == VisitationStatus.FOLLOWUP) {
+                                                                    "محتاج متابعة 🔔"
+                                                                } else {
+                                                                    "تم افتقاده ✓"
+                                                                },
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = statusColor,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(
+                                                                    horizontal = 8.dp,
+                                                                    vertical = 2.dp
+                                                                )
                                                             )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = note.text,
+                                                        style = MaterialTheme.typography.bodySmall
+                                                    )
+                                                    Text(
+                                                        text = "${note.authorName} • ${dateFormatter.format(Date(note.effectiveTimeMillis))}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                                if (canModify) {
+                                                    IconButton(
+                                                        onClick = {
+                                                            deletedCurrentWeekStudentIds.add(note.studentId)
+                                                            sessionDecisions.removeAll { it.student.id == note.studentId }
+                                                            onDeleteNote(note)
+                                                            syncLiveVisitationGroupReport()
+                                                        },
+                                                        modifier = Modifier.testTag("delete_visitation_note_${note.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.Close,
+                                                            contentDescription = "حذف الملاحظة",
+                                                            tint = MaterialTheme.colorScheme.error
                                                         )
                                                     }
                                                 }
-                                                Text(
-                                                    text = note.text,
-                                                    style = MaterialTheme.typography.bodySmall
-                                                )
-                                                Text(
-                                                    text = "${note.authorName} • ${dateFormatter.format(Date(note.effectiveTimeMillis))}",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
                                             }
-                                            if (state.isAdmin || note.authorUid == currentUserId) {
-                                                IconButton(
-                                                    onClick = { onDeleteNote(note) },
-                                                    modifier = Modifier.testTag("delete_visitation_note_${note.id}")
+
+                                            if (canModify && matchedStudent != null) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    Icon(
-                                                        imageVector = Icons.Default.Close,
-                                                        contentDescription = "حذف الملاحظة",
-                                                        tint = MaterialTheme.colorScheme.error
-                                                    )
+                                                    Surface(
+                                                        onClick = {
+                                                            handleVisitationDecision(
+                                                                student = matchedStudent,
+                                                                status = VisitationStatus.VISITED,
+                                                                noteText = ""
+                                                            )
+                                                        },
+                                                        color = if (visStatus == VisitationStatus.VISITED) {
+                                                            KamSemanticColors.onlineIndicator
+                                                        } else {
+                                                            KamSemanticColors.onlineIndicator.copy(alpha = 0.12f)
+                                                        },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(1.dp, KamSemanticColors.onlineIndicator.copy(alpha = 0.6f)),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("visitation_summary_set_visited_${note.id}")
+                                                    ) {
+                                                        Text(
+                                                            text = "✓ تم افتقاده",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (visStatus == VisitationStatus.VISITED) Color.White else KamSemanticColors.onlineIndicator,
+                                                            textAlign = TextAlign.Center,
+                                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
+                                                        )
+                                                    }
+                                                    Surface(
+                                                        onClick = {
+                                                            handleVisitationDecision(
+                                                                student = matchedStudent,
+                                                                status = VisitationStatus.FOLLOWUP,
+                                                                noteText = ""
+                                                            )
+                                                        },
+                                                        color = if (visStatus == VisitationStatus.FOLLOWUP) {
+                                                            KamSemanticColors.offlineIndicator
+                                                        } else {
+                                                            KamSemanticColors.offlineIndicator.copy(alpha = 0.12f)
+                                                        },
+                                                        shape = RoundedCornerShape(10.dp),
+                                                        border = BorderStroke(1.dp, KamSemanticColors.offlineIndicator.copy(alpha = 0.6f)),
+                                                        modifier = Modifier
+                                                            .weight(1f)
+                                                            .testTag("visitation_summary_set_followup_${note.id}")
+                                                    ) {
+                                                        Text(
+                                                            text = "🔔 محتاج متابعة",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            color = if (visStatus == VisitationStatus.FOLLOWUP) Color.White else KamSemanticColors.offlineIndicator,
+                                                            textAlign = TextAlign.Center,
+                                                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }

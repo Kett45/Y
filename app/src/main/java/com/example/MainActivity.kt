@@ -593,6 +593,8 @@ fun AuthenticatedKamApp(
     var isHomeSubPageActive by remember(sessionKey) { mutableStateOf(false) }
     var homeResetSignal by remember(sessionKey) { mutableStateOf(0) }
     var lastHomeTapTimeMs by remember(sessionKey) { mutableStateOf(0L) }
+    var pendingSmartAttendanceModeRequest by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
+    var pendingVisitationScopeRequest by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
     LaunchedEffect(currentTab) {
         quickPeekController.dismiss()
         isBottomBarVisibleByScroll = true
@@ -711,6 +713,10 @@ fun AuthenticatedKamApp(
                             onSubPageActiveChange = { active ->
                                 isHomeSubPageActive = active
                                 isBottomBarVisibleByScroll = true
+                            },
+                            openSmartAttendanceModeRequest = pendingSmartAttendanceModeRequest,
+                            onConsumeSmartAttendanceModeRequest = {
+                                pendingSmartAttendanceModeRequest = null
                             }
                         )
                     }
@@ -722,6 +728,10 @@ fun AuthenticatedKamApp(
                             onRecordVisitation = viewModel::recordVisitationNote,
                             onUpdateStudent = viewModel::updateStudentDetails,
                             onDeleteNote = viewModel::deleteChildNote,
+                            initialScopeRequest = pendingVisitationScopeRequest,
+                            onConsumeInitialScopeRequest = {
+                                pendingVisitationScopeRequest = null
+                            },
                             modifier = Modifier.padding(bottom = visitationBottomPadding)
                         )
                     }
@@ -761,7 +771,15 @@ fun AuthenticatedKamApp(
                             onAddChildComment = viewModel::addChildComment,
                             onAddMemorizationNote = viewModel::addMemorizationNote,
                             onAwardCard = viewModel::awardCardToStudent,
-                            onDeleteChildNote = viewModel::deleteChildNote
+                            onDeleteChildNote = viewModel::deleteChildNote,
+                            onResumeAttendanceReport = { reportTypeKey ->
+                                pendingSmartAttendanceModeRequest = reportTypeKey.ifBlank { "ATTENDANCE" }
+                                selectTab(KamBottomTab.HOME)
+                            },
+                            onResumeVisitationReport = { scopeLabel ->
+                                pendingVisitationScopeRequest = scopeLabel
+                                selectTab(KamBottomTab.VISITATION)
+                            }
                         )
                     }
 
