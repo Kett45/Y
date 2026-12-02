@@ -7,6 +7,7 @@ import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.cache.LocalChatArchiveManager
 import com.example.data.cache.LocalClassroomCache
 import com.example.data.media.ChatMediaStorageProvider
 import com.example.data.media.InlineFirestoreChatMediaStorageProvider
@@ -83,7 +84,8 @@ class ChatViewModel(
     private val initialDisplayName: String,
     private val chatRepository: ChatRepository,
     private val kamRepository: KamRepository,
-    val mediaStorage: ChatMediaStorageProvider = InlineFirestoreChatMediaStorageProvider
+    val mediaStorage: ChatMediaStorageProvider = InlineFirestoreChatMediaStorageProvider,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private data class ClassroomChatContext(
@@ -152,7 +154,30 @@ class ChatViewModel(
         if (room == null) {
             flowOf(emptyList())
         } else {
-            chatRepository.observeLatestRoomMessages(room, limit = ChatMessage.PAGE_SIZE)
+            kotlinx.coroutines.flow.flow {
+                val roomKey = room.roomKey
+                val memoryRecent = LocalChatArchiveManager.peekRecentWindow(roomKey)
+                if (memoryRecent.isNotEmpty()) {
+                    emit(memoryRecent.takeLast(ChatMessage.PAGE_SIZE))
+                } else {
+                    val diskRecent = LocalChatArchiveManager.loadRecentWindowAsync(appContext, roomKey)
+                    if (diskRecent.isNotEmpty()) {
+                        emit(diskRecent.takeLast(ChatMessage.PAGE_SIZE))
+                    }
+                }
+                chatRepository.observeLatestRoomMessages(room, limit = ChatMessage.PAGE_SIZE)
+                    .collect { cloudLatest ->
+                        val windowSlice = cloudLatest.takeLast(ChatMessage.PAGE_SIZE)
+                        if (windowSlice.isNotEmpty()) {
+                            LocalChatArchiveManager.syncLatestWindowAndArchiveOverflow(
+                                context = appContext,
+                                roomKey = roomKey,
+                                latestMessages = cloudLatest
+                            )
+                        }
+                        emit(windowSlice)
+                    }
+            }
         }
     }
 
@@ -386,6 +411,20 @@ class ChatViewModel(
         )
     }
 
+    private fun evictOlderRoomMessagesToArchive(roomKey: String) {
+        if (roomKey.isBlank()) return
+        val olderLoaded = _olderMessagesByRoom.value[roomKey].orEmpty()
+        if (olderLoaded.isNotEmpty()) {
+            LocalChatArchiveManager.archiveOlderMessagesAsync(
+                context = appContext,
+                roomKey = roomKey,
+                olderMessages = olderLoaded
+            )
+            _olderMessagesByRoom.update { it - roomKey }
+        }
+        _exhaustedOlderRooms.update { it - roomKey }
+    }
+
     fun openGroupChat() {
         val ctx = _classroomContext.value
         if (ctx.groupId.isBlank()) return
@@ -394,6 +433,7 @@ class ChatViewModel(
             groupId = ctx.groupId,
             groupName = ctx.groupName
         )
+        evictOlderRoomMessagesToArchive(room.roomKey)
         _activeRoom.value = room
         val total = chatState.value.groupChatMeta?.totalMessagesCount ?: 0L
         if (total > 0L) {
@@ -414,6 +454,7 @@ class ChatViewModel(
             peerUid = peerUid,
             peerName = resolvedName
         )
+        evictOlderRoomMessagesToArchive(room.roomKey)
         _activeRoom.value = room
         val dmMeta = chatState.value.dmConversations.firstOrNull { it.effectiveChatId == chatId }
         val total = dmMeta?.totalMessagesCount ?: 0L
@@ -463,6 +504,7 @@ class ChatViewModel(
         val room = _activeRoom.value
         if (room != null) {
             markActiveRoomAsRead(room)
+            evictOlderRoomMessagesToArchive(room.roomKey)
         }
         _activeRoom.value = null
     }
@@ -485,25 +527,71 @@ class ChatViewModel(
         val state = chatState.value
         val room = state.activeRoom ?: return
         if (_isLoadingOlder.value || room.roomKey in _exhaustedOlderRooms.value) return
-        val oldestTimestamp = state.activeRoomMessages
-            .mapNotNull { it.createdAt }
-            .minByOrNull { it.toDate().time } ?: return
+        val currentMessages = state.activeRoomMessages
+        val oldestMessage = currentMessages.minByOrNull { it.effectiveTimeMillis } ?: return
+        val oldestTimestamp = oldestMessage.createdAt
+            ?: com.google.firebase.Timestamp(java.util.Date(oldestMessage.effectiveTimeMillis))
+        val oldestMillis = oldestMessage.effectiveTimeMillis
+        val existingIds = currentMessages.mapTo(HashSet()) { it.id }
 
         _isLoadingOlder.value = true
         viewModelScope.launch(Dispatchers.IO) {
-            chatRepository.fetchOlderMessages(
-                room = room,
-                oldestCreatedAt = oldestTimestamp,
+            val archivedChunk = LocalChatArchiveManager.readOlderChunkFromArchive(
+                context = appContext,
+                roomKey = room.roomKey,
+                beforeTimeMillis = oldestMillis,
+                excludeIds = existingIds,
                 limit = ChatMessage.PAGE_SIZE
-            ).onSuccess { olderBatch ->
-                if (olderBatch.size < ChatMessage.PAGE_SIZE) {
-                    _exhaustedOlderRooms.update { it + room.roomKey }
+            )
+
+            if (archivedChunk.size >= ChatMessage.PAGE_SIZE) {
+                _olderMessagesByRoom.update { currentMap ->
+                    val existing = currentMap[room.roomKey].orEmpty()
+                    val combined = (archivedChunk + existing)
+                        .distinctBy { it.id }
+                        .sortedWith(compareBy<ChatMessage> { it.effectiveTimeMillis }.thenBy { it.id })
+                    currentMap + (room.roomKey to combined)
                 }
-                if (olderBatch.isNotEmpty()) {
-                    _olderMessagesByRoom.update { currentMap ->
-                        val existing = currentMap[room.roomKey].orEmpty()
-                        val combined = (olderBatch + existing).distinctBy { it.id }
-                        currentMap + (room.roomKey to combined)
+            } else {
+                chatRepository.fetchOlderMessages(
+                    room = room,
+                    oldestCreatedAt = oldestTimestamp,
+                    limit = ChatMessage.PAGE_SIZE
+                ).onSuccess { cloudBatch ->
+                    if (cloudBatch.isNotEmpty()) {
+                        LocalChatArchiveManager.archiveOlderMessagesAsync(
+                            context = appContext,
+                            roomKey = room.roomKey,
+                            olderMessages = cloudBatch
+                        )
+                    }
+                    val mergedCandidates = (archivedChunk + cloudBatch)
+                        .filter { it.id.isNotBlank() && it.id !in existingIds }
+                        .distinctBy { it.id }
+                        .sortedWith(compareBy<ChatMessage> { it.effectiveTimeMillis }.thenBy { it.id })
+
+                    val nextChunk = mergedCandidates.takeLast(ChatMessage.PAGE_SIZE)
+                    if (cloudBatch.size < ChatMessage.PAGE_SIZE && mergedCandidates.size <= nextChunk.size) {
+                        _exhaustedOlderRooms.update { it + room.roomKey }
+                    }
+                    if (nextChunk.isNotEmpty()) {
+                        _olderMessagesByRoom.update { currentMap ->
+                            val existing = currentMap[room.roomKey].orEmpty()
+                            val combined = (nextChunk + existing)
+                                .distinctBy { it.id }
+                                .sortedWith(compareBy<ChatMessage> { it.effectiveTimeMillis }.thenBy { it.id })
+                            currentMap + (room.roomKey to combined)
+                        }
+                    }
+                }.onFailure {
+                    if (archivedChunk.isNotEmpty()) {
+                        _olderMessagesByRoom.update { currentMap ->
+                            val existing = currentMap[room.roomKey].orEmpty()
+                            val combined = (archivedChunk + existing)
+                                .distinctBy { it.id }
+                                .sortedWith(compareBy<ChatMessage> { it.effectiveTimeMillis }.thenBy { it.id })
+                            currentMap + (room.roomKey to combined)
+                        }
                     }
                 }
             }
@@ -821,7 +909,8 @@ class ChatViewModel(
                 currentUserId = currentUserId,
                 initialDisplayName = initialDisplayName,
                 chatRepository = ChatRepository(appCtx),
-                kamRepository = KamRepository(appCtx)
+                kamRepository = KamRepository(appCtx),
+                appContext = appCtx
             ) as T
         }
     }

@@ -1319,19 +1319,65 @@ private fun ChatConversationView(
         }
     }
 
+    var isVoiceTransitioning by remember { mutableStateOf(false) }
+
     val startVoiceRecordingInternal: () -> Unit = {
-        audioPlayer.stop()
-        localVoiceError = null
-        voiceRecorder.startRecording { maxReachedFile: File, maxSec: Int ->
-            isRecordingAudio = false
+        if (!isVoiceTransitioning && !isRecordingAudio && !chatState.isSendingMedia) {
+            isVoiceTransitioning = true
+            localVoiceError = null
             recordingSeconds = 0
-            onSendAudioMessage(maxReachedFile, maxSec)
-        }.onSuccess {
-            recordingSeconds = 0
+            // Optimistic UI update so the button responds instantaneously on tap without waiting for MediaRecorder
             isRecordingAudio = true
-        }.onFailure { err ->
-            localVoiceError = err.message ?: "تعذّر بدء التسجيل الصوتي"
+            scope.launch(Dispatchers.IO) {
+                runCatching { audioPlayer.stop() }
+                val startResult = voiceRecorder.startRecording { maxReachedFile: File, maxSec: Int ->
+                    scope.launch {
+                        isRecordingAudio = false
+                        recordingSeconds = 0
+                        isVoiceTransitioning = false
+                        onSendAudioMessage(maxReachedFile, maxSec)
+                    }
+                }
+                withContext(Dispatchers.Main) {
+                    startResult.onFailure { err ->
+                        isRecordingAudio = false
+                        recordingSeconds = 0
+                        localVoiceError = err.message ?: "تعذّر بدء التسجيل الصوتي"
+                    }
+                    isVoiceTransitioning = false
+                }
+            }
+        }
+    }
+
+    val stopAndSendVoiceRecordingInternal: () -> Unit = {
+        if (isRecordingAudio) {
             isRecordingAudio = false
+            recordingSeconds = 0
+            isVoiceTransitioning = true
+            scope.launch(Dispatchers.IO) {
+                val (recordedFile, recordedSec) = voiceRecorder.stopRecording()
+                withContext(Dispatchers.Main) {
+                    isVoiceTransitioning = false
+                    if (recordedFile != null) {
+                        onSendAudioMessage(recordedFile, recordedSec)
+                    }
+                }
+            }
+        }
+    }
+
+    val cancelVoiceRecordingInternal: () -> Unit = {
+        if (isRecordingAudio || voiceRecorder.isRecording) {
+            isRecordingAudio = false
+            recordingSeconds = 0
+            isVoiceTransitioning = true
+            scope.launch(Dispatchers.IO) {
+                voiceRecorder.cancelRecording()
+                withContext(Dispatchers.Main) {
+                    isVoiceTransitioning = false
+                }
+            }
         }
     }
 
@@ -1349,8 +1395,8 @@ private fun ChatConversationView(
     LaunchedEffect(isRecordingAudio) {
         if (isRecordingAudio) {
             while (isRecordingAudio && recordingSeconds < ChatMessage.MAX_AUDIO_DURATION_SEC) {
-                delay(1000L)
-                if (isRecordingAudio) {
+                delay(250L)
+                if (isRecordingAudio && voiceRecorder.isRecording) {
                     recordingSeconds = voiceRecorder.elapsedSeconds()
                         .coerceAtMost(ChatMessage.MAX_AUDIO_DURATION_SEC)
                 }
@@ -1379,27 +1425,57 @@ private fun ChatConversationView(
         }
         list
     }
+    // Reversed for reverseLayout = true so index 0 is ALWAYS the newest message at the bottom of the screen
+    val reversedTimelineItems = remember(timelineItems) {
+        timelineItems.asReversed()
+    }
 
     val listState = rememberLazyListState()
-    var lastAutoScrolledMessageId by remember(room.roomKey) { mutableStateOf("") }
+    var lastSeenNewestMessageId by remember(room.roomKey) { mutableStateOf("") }
+    var hasUserScrolledUp by remember(room.roomKey) { mutableStateOf(false) }
 
-    // Auto-scroll to bottom when opening the room or when a new message arrives at the end
+    LaunchedEffect(listState.isScrollInProgress, listState.firstVisibleItemIndex) {
+        if (listState.isScrollInProgress && listState.firstVisibleItemIndex > 1) {
+            hasUserScrolledUp = true
+        }
+    }
+
+    // Keep anchored at bottom on initial load without scrolling from top; smoothly scroll to 0 only when a brand-new message arrives
     val newestMessageId = messages.lastOrNull()?.id.orEmpty()
-    LaunchedEffect(newestMessageId, timelineItems.size) {
-        if (timelineItems.isNotEmpty() && newestMessageId != lastAutoScrolledMessageId) {
-            lastAutoScrolledMessageId = newestMessageId
-            listState.animateScrollToItem(timelineItems.size - 1)
+    LaunchedEffect(newestMessageId) {
+        if (newestMessageId.isNotEmpty()) {
+            if (lastSeenNewestMessageId.isEmpty()) {
+                lastSeenNewestMessageId = newestMessageId
+                listState.scrollToItem(0)
+            } else if (newestMessageId != lastSeenNewestMessageId) {
+                lastSeenNewestMessageId = newestMessageId
+                if (listState.firstVisibleItemIndex <= 3) {
+                    listState.animateScrollToItem(0)
+                }
+            }
         }
     }
 
-    // Trigger pagination when user scrolls up near the top
-    val isNearTop by remember {
+    // Trigger pagination only after the user has actively scrolled up near the top of the current 15-message batch
+    val isNearTopOfReversedList by remember {
         derivedStateOf {
-            listState.firstVisibleItemIndex <= 1 && timelineItems.size >= ChatMessage.PAGE_SIZE
+            val layoutInfo = listState.layoutInfo
+            val totalCount = layoutInfo.totalItemsCount
+            val lastVisibleIdx = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+            totalCount >= ChatMessage.PAGE_SIZE && lastVisibleIdx >= totalCount - 2
         }
     }
-    LaunchedEffect(isNearTop, chatState.canLoadOlderMessages, chatState.isLoadingOlderMessages) {
-        if (isNearTop && chatState.canLoadOlderMessages && !chatState.isLoadingOlderMessages) {
+    LaunchedEffect(
+        hasUserScrolledUp,
+        isNearTopOfReversedList,
+        chatState.canLoadOlderMessages,
+        chatState.isLoadingOlderMessages
+    ) {
+        if (hasUserScrolledUp &&
+            isNearTopOfReversedList &&
+            chatState.canLoadOlderMessages &&
+            !chatState.isLoadingOlderMessages
+        ) {
             onLoadOlderMessages()
         }
     }
@@ -1552,7 +1628,7 @@ private fun ChatConversationView(
                     )
                 )
         ) {
-            if (timelineItems.isEmpty()) {
+            if (reversedTimelineItems.isEmpty()) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1577,39 +1653,15 @@ private fun ChatConversationView(
             } else {
                 LazyColumn(
                     state = listState,
+                    reverseLayout = true,
                     modifier = Modifier
                         .fillMaxSize()
                         .testTag("chat_messages_lazy_column"),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (chatState.canLoadOlderMessages || chatState.isLoadingOlderMessages) {
-                        item(key = "load_older_header") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 4.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (chatState.isLoadingOlderMessages) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(22.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                } else {
-                                    TextButton(
-                                        onClick = onLoadOlderMessages,
-                                        modifier = Modifier.testTag("load_older_messages_button")
-                                    ) {
-                                        Text("تحميل رسائل أقدم")
-                                    }
-                                }
-                            }
-                        }
-                    }
-
                     items(
-                        items = timelineItems,
+                        items = reversedTimelineItems,
                         key = { it.itemKey }
                     ) { row ->
                         when (row) {
@@ -1659,6 +1711,31 @@ private fun ChatConversationView(
                                             }
                                         }
                                     )
+                                }
+                            }
+                        }
+                    }
+
+                    if (chatState.canLoadOlderMessages || chatState.isLoadingOlderMessages) {
+                        item(key = "load_older_header") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (chatState.isLoadingOlderMessages) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(22.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    TextButton(
+                                        onClick = onLoadOlderMessages,
+                                        modifier = Modifier.testTag("load_older_messages_button")
+                                    ) {
+                                        Text("تحميل ${ChatMessage.PAGE_SIZE} رسالة أقدم")
+                                    }
                                 }
                             }
                         }
@@ -1724,7 +1801,7 @@ private fun ChatConversationView(
 
         HorizontalDivider(thickness = 1.dp, color = extColors.hairline)
 
-        // Bottom Input Bar (Text + Image Picker <=1024px/<60KB + Voice Recorder <=30s/<100KB)
+        // Bottom Input Bar: Unified Smart Right-Side Action Button (Mic -> Send) + Input / Active Recording Pill
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 0.dp,
@@ -1735,102 +1812,116 @@ private fun ChatConversationView(
                     .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 8.dp)
             ) {
-                if (isRecordingAudio) {
-                    // Active Voice Recording Bar (0:00 / 0:30)
-                    Row(
+                val canSendText = draftText.trim().isNotEmpty()
+                val isSendMode = canSendText || isRecordingAudio
+                val smartButtonTag = when {
+                    isRecordingAudio -> "send_voice_recording_button"
+                    canSendText -> "chat_send_button"
+                    else -> "chat_record_voice_button"
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // 1. Visual RIGHT (first in RTL): Single Smart Button (Mic when empty -> Send when typing or recording)
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .testTag("voice_recording_active_bar"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.error)
-                        )
-                        Text(
-                            text = "جاري التسجيل ${ChatFormatHelper.formatAudioDuration(recordingSeconds)} / 0:30",
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.weight(1f)
-                        )
-                        TextButton(
-                            onClick = {
-                                voiceRecorder.cancelRecording()
-                                isRecordingAudio = false
-                                recordingSeconds = 0
-                            },
-                            modifier = Modifier.testTag("cancel_voice_recording_button")
-                        ) {
-                            Text("إلغاء", fontWeight = FontWeight.Bold)
-                        }
-                        Button(
-                            onClick = {
-                                val (recordedFile, recordedSec) = voiceRecorder.stopRecording()
-                                isRecordingAudio = false
-                                recordingSeconds = 0
-                                if (recordedFile != null) {
-                                    onSendAudioMessage(recordedFile, recordedSec)
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.testTag("send_voice_recording_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "إرسال التسجيل",
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("إرسال", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                } else {
-                    val canSendText = draftText.trim().isNotEmpty()
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // 1. Visual RIGHT (first in RTL): Voice Record (Mic) button
-                        Surface(
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = !chatState.isSendingMedia) {
-                                    val hasPerm = ContextCompat.checkSelfPermission(
-                                        context,
-                                        Manifest.permission.RECORD_AUDIO
-                                    ) == PackageManager.PERMISSION_GRANTED
-                                    if (hasPerm) {
-                                        startVoiceRecordingInternal()
-                                    } else {
-                                        recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                enabled = !chatState.isSendingMedia && !isVoiceTransitioning
+                            ) {
+                                when {
+                                    isRecordingAudio -> {
+                                        stopAndSendVoiceRecordingInternal()
+                                    }
+                                    canSendText -> {
+                                        val toSend = draftText.trim()
+                                        if (toSend.isNotEmpty()) {
+                                            draftText = ""
+                                            onSendMessage(toSend)
+                                        }
+                                    }
+                                    else -> {
+                                        val hasPerm = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.RECORD_AUDIO
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (hasPerm) {
+                                            startVoiceRecordingInternal()
+                                        } else {
+                                            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                        }
                                     }
                                 }
-                                .testTag("chat_record_voice_button")
+                            }
+                            .testTag(smartButtonTag)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isSendMode) {
+                                    Icons.AutoMirrored.Filled.Send
+                                } else {
+                                    Icons.Filled.Mic
+                                },
+                                contentDescription = when {
+                                    isRecordingAudio -> "إرسال التسجيل"
+                                    canSendText -> "إرسال"
+                                    else -> "تسجيل رسالة صوتية"
+                                },
+                                tint = MaterialTheme.colorScheme.onPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    // 2. Center + Visual Left: Either Active Voice Recording Pill OR Message Text Field
+                    if (isRecordingAudio) {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("voice_recording_active_bar")
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Filled.Mic,
-                                    contentDescription = "تسجيل رسالة صوتية",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(22.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.error)
                                 )
+                                Text(
+                                    text = "جاري التسجيل ${ChatFormatHelper.formatAudioDuration(recordingSeconds)} / 0:30",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    onClick = cancelVoiceRecordingInternal,
+                                    modifier = Modifier.testTag("cancel_voice_recording_button")
+                                ) {
+                                    Text(
+                                        text = "إلغاء",
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                }
                             }
                         }
-
-                        // 2. Center: Telegram Pill Text Field with inline Gallery/Image Attach icon
+                    } else {
                         OutlinedTextField(
                             value = draftText,
                             onValueChange = { next ->
@@ -1881,40 +1972,6 @@ private fun ChatConversationView(
                                 .weight(1f)
                                 .testTag("chat_message_input")
                         )
-
-                        // 3. Visual LEFT (last in RTL): Always-Visible Dedicated Send Button
-                        Surface(
-                            shape = CircleShape,
-                            color = if (canSendText) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant
-                            },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = canSendText) {
-                                    val toSend = draftText.trim()
-                                    if (toSend.isNotEmpty()) {
-                                        draftText = ""
-                                        onSendMessage(toSend)
-                                    }
-                                }
-                                .testTag("chat_send_button")
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.Send,
-                                    contentDescription = "إرسال",
-                                    tint = if (canSendText) {
-                                        MaterialTheme.colorScheme.onPrimary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                                    },
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
                     }
                 }
 
