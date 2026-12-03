@@ -382,7 +382,8 @@ class NewFeaturesQaRobolectricTest {
         composeTestRule.onNodeWithTag("edit_student_whatsapp_input").performScrollTo().performTextInput("01222223333")
         composeTestRule.onNodeWithTag("edit_student_personal_note_input").performScrollTo().performTextClearance()
         composeTestRule.onNodeWithTag("edit_student_personal_note_input").performScrollTo().performTextInput("ملحوظة شخصية محدثة")
-        composeTestRule.onNodeWithTag("save_student_edits_button").performScrollTo().performClick()
+        composeTestRule.onNodeWithText("حفظ التعديلات").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("toggle_edit_student_profile_button").performClick()
         composeTestRule.waitForIdle()
 
         assertEquals("01555556666", currentStudent.phoneNumber)

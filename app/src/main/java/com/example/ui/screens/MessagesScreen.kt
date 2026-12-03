@@ -36,8 +36,10 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -5120,7 +5122,9 @@ private fun AttendanceReportedChildPhotoDialog(
                 Text(
                     text = if (student.studentNumber > 0L) "#${student.studentNumber} — ${student.name}" else student.name,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -5137,7 +5141,7 @@ private fun AttendanceReportedChildPhotoDialog(
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.ExtraBold,
                             color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         )
                     }
                     if (student.wearingTunic) {
@@ -5151,7 +5155,7 @@ private fun AttendanceReportedChildPhotoDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = Color(0xFFD97706),
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -5159,20 +5163,28 @@ private fun AttendanceReportedChildPhotoDialog(
             }
         },
         text = {
+            val bmp = fullBitmap
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 140.dp, max = 210.dp)
+                        .then(
+                            if (bmp != null) {
+                                Modifier.heightIn(min = 120.dp, max = 180.dp)
+                            } else {
+                                Modifier.height(96.dp)
+                            }
+                        )
                         .clip(RoundedCornerShape(14.dp))
                         .background(KamBackgroundDark),
                     contentAlignment = Alignment.Center
                 ) {
-                    val bmp = fullBitmap
                     if (bmp != null) {
                         Image(
                             bitmap = bmp,
@@ -5183,7 +5195,7 @@ private fun AttendanceReportedChildPhotoDialog(
                     } else {
                         Text(
                             text = student.avatarInitials,
-                            style = MaterialTheme.typography.displayMedium,
+                            style = MaterialTheme.typography.headlineLarge,
                             color = Color.White,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -5193,7 +5205,7 @@ private fun AttendanceReportedChildPhotoDialog(
                 // Direct Phone Call Row + Direct Action Button
                 val hasPhone = student.phoneNumber.isNotBlank()
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = if (hasPhone) {
                         MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
                     } else {
@@ -5205,7 +5217,7 @@ private fun AttendanceReportedChildPhotoDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             if (hasPhone) {
                                 launchDirectCall(student.phoneNumber)
@@ -5218,21 +5230,27 @@ private fun AttendanceReportedChildPhotoDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text(
                                 text = "📞 رقم الاتصال",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                             Text(
-                                text = student.phoneNumber.ifBlank { "غير مسجل — اضغط لإضافته" },
-                                style = MaterialTheme.typography.labelLarge,
+                                text = student.phoneNumber.ifBlank { "غير مسجل — اضغط للإضافة" },
+                                style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (hasPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (hasPhone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Surface(
@@ -5244,7 +5262,9 @@ private fun AttendanceReportedChildPhotoDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (hasPhone) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -5255,7 +5275,7 @@ private fun AttendanceReportedChildPhotoDialog(
                 val hasWhatsapp = effectiveWhatsapp.isNotBlank()
                 val whatsappGreen = extColors.onlineGreen
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = RoundedCornerShape(12.dp),
                     color = if (hasWhatsapp) {
                         whatsappGreen.copy(alpha = 0.12f)
                     } else {
@@ -5267,7 +5287,7 @@ private fun AttendanceReportedChildPhotoDialog(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
+                        .clip(RoundedCornerShape(12.dp))
                         .clickable {
                             if (hasWhatsapp) {
                                 launchWhatsAppChat(effectiveWhatsapp)
@@ -5280,25 +5300,31 @@ private fun AttendanceReportedChildPhotoDialog(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
                             Text(
                                 text = "💬 رقم الواتساب",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
                             )
                             Text(
                                 text = when {
                                     student.whatsappNumber.isNotBlank() -> student.whatsappNumber
                                     student.phoneNumber.isNotBlank() -> "${student.phoneNumber} (نفس الهاتف)"
-                                    else -> "غير مسجل — اضغط لإضافته"
+                                    else -> "غير مسجل — اضغط للإضافة"
                                 },
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.ExtraBold,
-                                color = if (hasWhatsapp) whatsappGreen else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (hasWhatsapp) whatsappGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         Surface(
@@ -5310,7 +5336,9 @@ private fun AttendanceReportedChildPhotoDialog(
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = if (hasWhatsapp) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                             )
                         }
                     }
@@ -5323,7 +5351,8 @@ private fun AttendanceReportedChildPhotoDialog(
                         fontWeight = FontWeight.SemiBold,
                         color = extColors.offlineAmber,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 2.dp)
                     )
                 }
 
@@ -5333,12 +5362,18 @@ private fun AttendanceReportedChildPhotoDialog(
                         containerColor = MaterialTheme.colorScheme.primary,
                         contentColor = MaterialTheme.colorScheme.onPrimary
                     ),
+                    shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 42.dp)
+                        .height(46.dp)
                         .testTag("chat_open_full_child_profile_button")
                 ) {
-                    Text("👤 فتح البروفايل الكامل للطفل", fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        text = "👤 فتح البروفايل الكامل للطفل",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
                 }
 
                 if (packedAvatar.isNotBlank()) {
@@ -5366,9 +5401,10 @@ private fun AttendanceReportedChildPhotoDialog(
                                 }
                             }
                         },
+                        shape = RoundedCornerShape(12.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 38.dp)
+                            .height(42.dp)
                     ) {
                         Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))

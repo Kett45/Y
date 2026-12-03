@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -492,23 +493,31 @@ fun VisitationSwipeScreen(
     val extColors = LocalKamExtendedColors.current
     val visitationAccent = KamSemanticColors.NotificationVisitation
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .testTag("visitation_swipe_screen"),
         contentAlignment = Alignment.TopCenter
     ) {
+        val isCompactMobileHeight = maxHeight < 640.dp
+        val isCompactMobileWidth = maxWidth < 370.dp
+
         Column(
             modifier = Modifier
                 .widthIn(max = 600.dp)
                 .fillMaxSize()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(
+                    start = 10.dp,
+                    end = 10.dp,
+                    top = if (isCompactMobileHeight) 4.dp else 6.dp,
+                    bottom = if (isCompactMobileHeight) 6.dp else 8.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactMobileHeight) 4.dp else 6.dp)
         ) {
             // Compact Top Header + Live Counters Row combined to give maximum vertical screen space to the photo card
             Surface(
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, extColors.hairline),
                 tonalElevation = 0.dp,
@@ -517,22 +526,25 @@ fun VisitationSwipeScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(
+                            horizontal = 10.dp,
+                            vertical = if (isCompactMobileHeight) 6.dp else 7.dp
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
                             modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(if (isCompactMobileHeight) 28.dp else 30.dp)
                                     .clip(CircleShape)
                                     .background(visitationAccent.copy(alpha = 0.16f)),
                                 contentAlignment = Alignment.Center
@@ -541,14 +553,16 @@ fun VisitationSwipeScreen(
                                     imageVector = Icons.Default.Favorite,
                                     contentDescription = null,
                                     tint = visitationAccent,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                             }
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = "الافتقاد الذكي بالسحب",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 val blockTitles = activeBlocks.joinToString(" • ") { it.servantName }
                                 Text(
@@ -561,9 +575,9 @@ fun VisitationSwipeScreen(
                             }
                         }
 
-                        // Compact inline counters
+                        // Compact inline counters formatted so they never wrap or squish the header title on mobile
                         Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
@@ -571,11 +585,13 @@ fun VisitationSwipeScreen(
                                 color = visitationAccent.copy(alpha = 0.12f)
                             ) {
                                 Text(
-                                    text = "${blockStudents.size} طفل",
+                                    text = if (isCompactMobileWidth) "${blockStudents.size}" else "${blockStudents.size} طفل",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = visitationAccent,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
                             Surface(
@@ -587,7 +603,9 @@ fun VisitationSwipeScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = KamSemanticColors.onlineIndicator,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
                             Surface(
@@ -599,7 +617,9 @@ fun VisitationSwipeScreen(
                                     style = MaterialTheme.typography.labelSmall,
                                     color = KamSemanticColors.offlineIndicator,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                 )
                             }
 
@@ -615,7 +635,9 @@ fun VisitationSwipeScreen(
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (showSummaryView) Color.White else visitationAccent,
                                         fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
@@ -935,7 +957,7 @@ fun VisitationSwipeScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(110.dp)
+                                .height(if (isCompactMobileHeight) 82.dp else 96.dp)
                                 .align(Alignment.TopCenter)
                                 .background(
                                     Brush.verticalGradient(
@@ -951,7 +973,7 @@ fun VisitationSwipeScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(250.dp)
+                                .height(if (isCompactMobileHeight) 185.dp else 225.dp)
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
@@ -997,31 +1019,36 @@ fun VisitationSwipeScreen(
                             }
                         }
 
-                        // 6. Top Overlay Bar (Block name, Child index, Points)
+                        // 6. Top Overlay Bar (Block name, Child index, Points) — single-line ellipsis so badges never collide
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.TopCenter)
-                                .padding(14.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(999.dp),
                                 color = Color.Black.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f))
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.3f)),
+                                modifier = Modifier.weight(1f, fill = false)
                             ) {
                                 Text(
                                     text = "بلوك ${studentBlock?.servantName ?: "بلوكي"} • المتبقي ${remainingStudentsQueue.size}/${blockStudents.size}",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.padding(
-                                        horizontal = 12.dp,
-                                        vertical = 6.dp
+                                        horizontal = 10.dp,
+                                        vertical = 5.dp
                                     )
                                 )
                             }
+
+                            Spacer(modifier = Modifier.width(6.dp))
 
                             val studentPts = state.pointsForStudentInSelectedMonth(currentStudent.id)
                             Surface(
@@ -1031,12 +1058,14 @@ fun VisitationSwipeScreen(
                             ) {
                                 Text(
                                     text = "#${currentStudent.studentNumber} • $studentPts نقطة",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = Color.White,
                                     fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     modifier = Modifier.padding(
-                                        horizontal = 12.dp,
-                                        vertical = 6.dp
+                                        horizontal = 10.dp,
+                                        vertical = 5.dp
                                     )
                                 )
                             }
@@ -1047,8 +1076,11 @@ fun VisitationSwipeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .align(Alignment.BottomCenter)
-                                .padding(horizontal = 18.dp, vertical = 16.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                .padding(
+                                    horizontal = 14.dp,
+                                    vertical = if (isCompactMobileHeight) 10.dp else 13.dp
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(if (isCompactMobileHeight) 4.dp else 5.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -1057,10 +1089,14 @@ fun VisitationSwipeScreen(
                             ) {
                                 Text(
                                     text = currentStudent.name,
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = if (isCompactMobileHeight) {
+                                        MaterialTheme.typography.titleLarge
+                                    } else {
+                                        MaterialTheme.typography.headlineSmall
+                                    },
                                     fontWeight = FontWeight.ExtraBold,
                                     color = Color.White,
-                                    maxLines = 2,
+                                    maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1082,7 +1118,7 @@ fun VisitationSwipeScreen(
                                             imageVector = Icons.Default.Edit,
                                             contentDescription = "تعديل اسم الطفل",
                                             tint = Color.White,
-                                            modifier = Modifier.size(20.dp)
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -1091,9 +1127,9 @@ fun VisitationSwipeScreen(
                             if (currentStudent.lastMemorizedText.isNotBlank()) {
                                 Text(
                                     text = "📖 آخر تسميع: ${currentStudent.lastMemorizedText}",
-                                    style = MaterialTheme.typography.bodyMedium,
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.92f),
-                                    maxLines = 2,
+                                    maxLines = if (isCompactMobileHeight) 1 else 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
@@ -1103,13 +1139,13 @@ fun VisitationSwipeScreen(
                             }
                             if (lastChildVisitation != null) {
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
+                                    shape = RoundedCornerShape(12.dp),
                                     color = Color.White.copy(alpha = 0.14f),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Column(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Text(
@@ -1122,7 +1158,7 @@ fun VisitationSwipeScreen(
                                             text = lastChildVisitation.text,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = Color.White,
-                                            maxLines = 2,
+                                            maxLines = if (isCompactMobileHeight) 1 else 2,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
@@ -1130,9 +1166,11 @@ fun VisitationSwipeScreen(
                             }
 
                             Text(
-                                text = "اسحب يميناً (تم افتقاده ✓) • لأسفل (ملاحظة 📝) • يساراً (متابعة 🔔)",
+                                text = "اسحب يميناً (تم ✓) • لأسفل (ملاحظة 📝) • يساراً (متابعة 🔔)",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.78f),
+                                color = Color.White.copy(alpha = 0.80f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center
                             )
@@ -1140,12 +1178,15 @@ fun VisitationSwipeScreen(
                     }
                 }
 
-                // 1-Handed Bottom Action Bar (Visited, Note, Skip/Next, Needs Follow-up)
+                // 1-Handed Bottom Action Bar (Visited, Note, Skip/Next, Needs Follow-up) positioned with safe clearance above floating bottom nav bar
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 2.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val actionBtnHeight = 48.dp
                     Button(
                         onClick = {
                             handleVisitationDecision(
@@ -1162,7 +1203,7 @@ fun VisitationSwipeScreen(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1.1f)
-                            .height(50.dp)
+                            .height(actionBtnHeight)
                             .testTag("visitation_btn_visited")
                     ) {
                         Icon(
@@ -1190,7 +1231,7 @@ fun VisitationSwipeScreen(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1f)
-                            .height(50.dp)
+                            .height(actionBtnHeight)
                             .testTag("visitation_btn_note")
                     ) {
                         Icon(
@@ -1217,7 +1258,7 @@ fun VisitationSwipeScreen(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(0.95f)
-                            .height(50.dp)
+                            .height(actionBtnHeight)
                             .testTag("visitation_btn_skip")
                     ) {
                         Icon(
@@ -1251,7 +1292,7 @@ fun VisitationSwipeScreen(
                         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                         modifier = Modifier
                             .weight(1.05f)
-                            .height(50.dp)
+                            .height(actionBtnHeight)
                             .testTag("visitation_btn_followup")
                     ) {
                         Icon(

@@ -70,7 +70,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -591,6 +593,8 @@ fun AuthenticatedKamApp(
     }
     var isBottomBarVisibleByScroll by rememberSaveable(sessionKey) { mutableStateOf(true) }
     var isHomeSubPageActive by remember(sessionKey) { mutableStateOf(false) }
+    var isSmartAttendanceActive by remember(sessionKey) { mutableStateOf(false) }
+    var measuredBottomNavHeightPx by remember { mutableIntStateOf(0) }
     var homeResetSignal by remember(sessionKey) { mutableStateOf(0) }
     var lastHomeTapTimeMs by remember(sessionKey) { mutableStateOf(0L) }
     var pendingSmartAttendanceModeRequest by rememberSaveable(sessionKey) { mutableStateOf<String?>(null) }
@@ -626,20 +630,20 @@ fun AuthenticatedKamApp(
     }
     CompositionLocalProvider(LocalStudentQuickPeekController provides quickPeekController) {
         Box(modifier = Modifier.fillMaxSize()) {
+            val density = LocalDensity.current
             val navChatState by chatViewModel.chatState.collectAsStateWithLifecycle()
             val isInsideActiveChatRoom = currentTab == KamBottomTab.MESSAGES && navChatState.activeRoom != null
-            LaunchedEffect(isInsideActiveChatRoom) {
-                if (!isInsideActiveChatRoom) {
+            val isInsideSmartAttendance = currentTab == KamBottomTab.HOME && isSmartAttendanceActive
+            LaunchedEffect(isInsideActiveChatRoom, isInsideSmartAttendance) {
+                if (!isInsideActiveChatRoom && !isInsideSmartAttendance) {
                     isBottomBarVisibleByScroll = true
                 }
             }
             val showFloatingBottomBar = !isInsideActiveChatRoom &&
-                (isBottomBarVisibleByScroll || (currentTab == KamBottomTab.HOME && isHomeSubPageActive))
-            val visitationBottomPadding by animateDpAsState(
-                targetValue = if (showFloatingBottomBar) 82.dp else 0.dp,
-                animationSpec = tween(durationMillis = 200),
-                label = "visitation_bottom_nav_clearance"
-            )
+                !isInsideSmartAttendance &&
+                (isBottomBarVisibleByScroll ||
+                    currentTab == KamBottomTab.VISITATION ||
+                    (currentTab == KamBottomTab.HOME && isHomeSubPageActive))
 
             Scaffold(
                 modifier = Modifier.fillMaxSize(),
@@ -647,6 +651,19 @@ fun AuthenticatedKamApp(
                 // Use systemBars (excluding IME) so ChatConversationView applies imePadding() cleanly ONCE without jumping
                 contentWindowInsets = WindowInsets.systemBars
             ) { innerPadding ->
+                val systemBottomInset = innerPadding.calculateBottomPadding()
+                val measuredNavClearance = with(density) {
+                    if (measuredBottomNavHeightPx > 0) {
+                        (measuredBottomNavHeightPx.toDp() - systemBottomInset + 6.dp).coerceAtLeast(78.dp)
+                    } else {
+                        82.dp
+                    }
+                }
+                val visitationBottomPadding by animateDpAsState(
+                    targetValue = if (showFloatingBottomBar) measuredNavClearance else 0.dp,
+                    animationSpec = tween(durationMillis = 200),
+                    label = "visitation_bottom_nav_clearance"
+                )
                 val onOpenPhoneWizardRemembered = remember { { showPhoneWizardModal = true } }
                 val onSendTextMessageRemembered: (String) -> Unit = remember(chatViewModel) {
                     { text -> chatViewModel.sendMessage(text) }
@@ -713,6 +730,9 @@ fun AuthenticatedKamApp(
                             onSubPageActiveChange = { active ->
                                 isHomeSubPageActive = active
                                 isBottomBarVisibleByScroll = true
+                            },
+                            onSmartAttendanceActiveChange = { active ->
+                                isSmartAttendanceActive = active
                             },
                             openSmartAttendanceModeRequest = pendingSmartAttendanceModeRequest,
                             onConsumeSmartAttendanceModeRequest = {
@@ -860,6 +880,11 @@ fun AuthenticatedKamApp(
             },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .onSizeChanged { sz ->
+                    if (sz.height > 0) {
+                        measuredBottomNavHeightPx = sz.height
+                    }
+                }
                 .zIndex(8f)
         )
 

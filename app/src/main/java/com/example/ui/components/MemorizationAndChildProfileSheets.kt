@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoStories
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Comment
 import androidx.compose.material.icons.filled.Delete
@@ -557,6 +558,18 @@ fun ChildProfileFullSheet(
                 isEditing = false
             }
 
+            val cleanDraftName = editedName.trim()
+            val parsedDraftNum = (editedNumber.toIntOrNull() ?: student.studentNumber.toInt()).coerceIn(1, 2000)
+            val hasUnsavedChanges = isEditing && cleanDraftName.isNotEmpty() && (
+                cleanDraftName != student.name.trim() ||
+                    parsedDraftNum != student.studentNumber.toInt() ||
+                    editedBlockId != student.blockId ||
+                    editedPhoneNumber.trim() != student.phoneNumber.trim() ||
+                    editedWhatsappNumber.trim() != student.whatsappNumber.trim() ||
+                    editedPersonalNote.trim() != student.personalNote.trim() ||
+                    editedWearingTunic != student.wearingTunic
+                )
+
             Column(modifier = Modifier.fillMaxSize()) {
                 // 1. Spacious Scale-Safe 2-Line Header:
                 // Line 1: Photo (46.dp, taps to change photo from inside profile) + Full Student Name (never squeezed) + Close button
@@ -685,35 +698,56 @@ fun ChildProfileFullSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
+                            val activeEditButtonColor = when {
+                                hasUnsavedChanges -> extColors.onlineGreen
+                                isEditing -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            }
+                            val activeEditBorderColor = when {
+                                hasUnsavedChanges -> extColors.onlineGreen
+                                else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                            }
+                            val activeEditContentColor = when {
+                                hasUnsavedChanges -> Color.White
+                                isEditing -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.primary
+                            }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (isEditing) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
-                                },
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                                color = activeEditButtonColor,
+                                border = BorderStroke(1.dp, activeEditBorderColor),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { isEditing = !isEditing }
+                                    .clickable {
+                                        when {
+                                            !isEditing -> isEditing = true
+                                            hasUnsavedChanges -> saveCurrentStudentEdits()
+                                            else -> cancelCurrentStudentEdits()
+                                        }
+                                    }
                                     .testTag("toggle_edit_student_profile_button")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.Edit,
+                                        imageVector = if (hasUnsavedChanges) Icons.Default.Check else Icons.Default.Edit,
                                         contentDescription = "تعديل بيانات الطفل",
-                                        tint = if (isEditing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                        tint = activeEditContentColor,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (isEditing) "إغلاق التعديل" else "تعديل",
+                                        text = when {
+                                            !isEditing -> "تعديل"
+                                            hasUnsavedChanges -> "حفظ التعديلات"
+                                            else -> "إغلاق التعديل"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isEditing) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = activeEditContentColor,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -744,7 +778,7 @@ fun ChildProfileFullSheet(
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    // 2. FULL PROFILE EDITING SECTION AT THE VERY TOP (يظهر فوراً بأعلى البروفايل مع زر الحفظ أمامك بدون أي نزول)
+                    // 2. FULL PROFILE EDITING SECTION AT THE VERY TOP
                     if (isEditing) {
                         item(key = "edit_section") {
                             Surface(
@@ -755,9 +789,8 @@ fun ChildProfileFullSheet(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    // Top Header + Save/Cancel Bar immediately visible at top of Edit Card
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -769,24 +802,14 @@ fun ChildProfileFullSheet(
                                             fontWeight = FontWeight.ExtraBold,
                                             color = MaterialTheme.colorScheme.primary
                                         )
-                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                            Button(
-                                                onClick = { saveCurrentStudentEdits() },
-                                                enabled = editedName.trim().isNotEmpty(),
-                                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                                                modifier = Modifier
-                                                    .heightIn(min = 34.dp)
-                                                    .testTag("save_student_edits_button")
-                                            ) {
-                                                Text("حفظ التعديلات", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.ExtraBold)
-                                            }
-                                            OutlinedButton(
-                                                onClick = { cancelCurrentStudentEdits() },
-                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                                modifier = Modifier.heightIn(min = 34.dp)
-                                            ) {
-                                                Text("إلغاء", style = MaterialTheme.typography.labelSmall)
-                                            }
+                                        if (hasUnsavedChanges) {
+                                            Text(
+                                                text = "اضغط «حفظ التعديلات» بالأعلى للحفظ",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = extColors.onlineGreen,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1
+                                            )
                                         }
                                     }
 
@@ -797,10 +820,10 @@ fun ChildProfileFullSheet(
                                         OutlinedTextField(
                                             value = editedName,
                                             onValueChange = { if (it.length <= 100) editedName = it },
-                                            label = { Text("اسم الطفل") },
+                                            label = { Text("اسم الطفل", maxLines = 1) },
                                             singleLine = true,
                                             modifier = Modifier
-                                                .weight(1.85f)
+                                                .weight(2.2f)
                                                 .testTag("edit_student_name_input")
                                         )
                                         OutlinedTextField(
@@ -813,11 +836,11 @@ fun ChildProfileFullSheet(
                                             },
                                             enabled = canChangePositionOrBlock,
                                             readOnly = !canChangePositionOrBlock,
-                                            label = { Text("الرقم #") },
+                                            label = { Text("الرقم #", maxLines = 1) },
                                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                             singleLine = true,
                                             modifier = Modifier
-                                                .weight(1f)
+                                                .weight(0.95f)
                                                 .testTag("edit_student_number_input")
                                         )
                                     }
@@ -825,7 +848,13 @@ fun ChildProfileFullSheet(
                                     OutlinedTextField(
                                         value = editedPhoneNumber,
                                         onValueChange = { if (it.length <= 32) editedPhoneNumber = it },
-                                        label = { Text("📞 رقم الموبايل (للاتصال المباشر)") },
+                                        label = {
+                                            Text(
+                                                text = "📞 رقم الموبايل للاتصال",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         placeholder = { Text("مثال: 012XXXXXXXX") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                         singleLine = true,
@@ -837,7 +866,13 @@ fun ChildProfileFullSheet(
                                     OutlinedTextField(
                                         value = editedWhatsappNumber,
                                         onValueChange = { if (it.length <= 32) editedWhatsappNumber = it },
-                                        label = { Text("💬 رقم الواتساب (أو اتركه فارغاً لنفس الرقم)") },
+                                        label = {
+                                            Text(
+                                                text = "💬 رقم الواتساب (أو اتركه فارغاً)",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         placeholder = { Text("مثال: 010XXXXXXXX") },
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                                         singleLine = true,
@@ -849,7 +884,13 @@ fun ChildProfileFullSheet(
                                     OutlinedTextField(
                                         value = editedPersonalNote,
                                         onValueChange = { if (it.length <= 500) editedPersonalNote = it },
-                                        label = { Text("📌 ملحوظة الطفل الشخصية") },
+                                        label = {
+                                            Text(
+                                                text = "📌 ملحوظة الطفل الشخصية",
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        },
                                         placeholder = { Text("اكتب ملحوظة شخصية ثابتة عن الطفل...") },
                                         maxLines = 2,
                                         modifier = Modifier

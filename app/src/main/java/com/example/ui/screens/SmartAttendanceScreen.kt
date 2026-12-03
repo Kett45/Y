@@ -2669,15 +2669,17 @@ private fun SmartAttendanceSwipeCardContent(
             }
         }
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Row 1: Primary Decision Buttons (Present | Issue | Absent)
+        // Unified 4-Button Bottom Action Bar (Present | Issue | Skip | Absent) matching Visitation layout
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Present (Right)
+            // 1. Present / Award Card (Right)
             Button(
                 onClick = onSwipePresent,
                 colors = ButtonDefaults.buttonColors(
@@ -2685,21 +2687,24 @@ private fun SmartAttendanceSwipeCardContent(
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.1f)
+                    .height(50.dp)
                     .testTag("btn_mark_present")
             ) {
-                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
+                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 Text(
                     text = if (selectedCardType == null) "حاضر" else "أخذ الكارت",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
 
-            // Issue (Down)
+            // 2. Issue (Down)
             Button(
                 onClick = onSwipeIssue,
                 colors = ButtonDefaults.buttonColors(
@@ -2707,17 +2712,50 @@ private fun SmartAttendanceSwipeCardContent(
                     contentColor = Color.White
                 ),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(0.95f)
+                    .height(50.dp)
                     .testTag("btn_mark_issue")
             ) {
-                Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("مشكلة", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Icon(Icons.Default.ArrowDownward, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(3.dp))
+                Text(
+                    text = "مشكلة",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
-            // Absent (Left)
+            // 3. Skip -> moves current child to the end of their subgroup
+            OutlinedButton(
+                onClick = onSkipToBack,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.outlineVariant),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                modifier = Modifier
+                    .weight(0.95f)
+                    .height(50.dp)
+                    .testTag("btn_skip_student_to_end")
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
+                    contentDescription = "تخطي لآخر المجموعة",
+                    modifier = Modifier.size(17.dp)
+                )
+                Spacer(modifier = Modifier.width(2.dp))
+                Text(
+                    text = "تخطي",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            // 4. Absent (Left)
             Button(
                 onClick = onSwipeAbsent,
                 colors = ButtonDefaults.buttonColors(
@@ -2725,43 +2763,22 @@ private fun SmartAttendanceSwipeCardContent(
                     contentColor = MaterialTheme.colorScheme.onError
                 ),
                 shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 11.dp),
+                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(1.05f)
+                    .height(50.dp)
                     .testTag("btn_mark_absent")
             ) {
-                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(4.dp))
+                Icon(Icons.Default.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(3.dp))
                 Text(
                     text = if (selectedCardType == null) "غايب" else "ما حضرش",
+                    style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.ExtraBold,
-                    maxLines = 1
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
-        }
-
-        Spacer(modifier = Modifier.height(6.dp))
-
-        // Row 2: Single Skip Button -> moves current child to the end of their subgroup
-        FilledTonalButton(
-            onClick = onSkipToBack,
-            shape = RoundedCornerShape(14.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 11.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("btn_skip_student_to_end")
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = "تخطي لآخر المجموعة",
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(
-                text = "⏭ تخطي لآخر المجموعة (#${student.studentNumber})",
-                fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
-            )
         }
     }
 }

@@ -170,6 +170,7 @@ fun HomeScreen(
     homeResetSignal: Int = 0,
     onRefresh: () -> Unit = {},
     onSubPageActiveChange: (Boolean) -> Unit = {},
+    onSmartAttendanceActiveChange: (Boolean) -> Unit = {},
     openSmartAttendanceModeRequest: String? = null,
     onConsumeSmartAttendanceModeRequest: () -> Unit = {}
 ) {
@@ -330,6 +331,9 @@ fun HomeScreen(
     val isAnyHomeSubPageOpen = showSmartAttendanceScreen || showLeaderboardExpanded
     LaunchedEffect(isAnyHomeSubPageOpen) {
         onSubPageActiveChange(isAnyHomeSubPageOpen)
+    }
+    LaunchedEffect(showSmartAttendanceScreen) {
+        onSmartAttendanceActiveChange(showSmartAttendanceScreen)
     }
 
     LaunchedEffect(homeResetSignal) {
